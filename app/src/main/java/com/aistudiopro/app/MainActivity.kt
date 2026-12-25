@@ -1014,6 +1014,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             val gridScroll = ScrollView(this).apply { setPadding(dp(10), 0, 0, 0) }
             val gridCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            // Decode gallery thumbnails off the UI thread, one item at a time.
+            // This avoids freezing or exhausting memory while opening the Media panel.
+            val pendingThumbs = mutableListOf<Pair<ImageView, MediaEntry>>()
             if (filtered.isEmpty()) {
                 gridCol.addView(TextView(this).apply {
                     text = "Is filter/folder mein media nahi mila. 'Files' se chunein."
@@ -1038,34 +1041,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         val thumb = ImageView(this).apply {
                             scaleType = ImageView.ScaleType.CENTER_CROP
-                            if (item.kind == "Image") {
-                                try {
-                                    contentResolver.openInputStream(item.uri)?.use {
-                                        setImageBitmap(BitmapFactory.decodeStream(it))
-                                    }
-                                } catch (_: Exception) {
-                                }
-                            } else if (item.kind == "Video") {
-                                // Show an actual frame from the selected video instead of a blank tile.
-                                var retriever: android.media.MediaMetadataRetriever? = null
-                                try {
-                                    retriever = android.media.MediaMetadataRetriever()
-                                    retriever.setDataSource(this@MainActivity, item.uri)
-                                    val frame = retriever.getFrameAtTime(
-                                        1_000_000L,
-                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                                    ) ?: retriever.getFrameAtTime(
-                                        0L,
-                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                                    )
-                                    if (frame != null) setImageBitmap(frame)
-                                } catch (_: Exception) {
-                                    // Keep the video tile usable even if its thumbnail cannot be decoded.
-                                } finally {
-                                    try { retriever?.release() } catch (_: Exception) { }
-                                }
-                            }
+                            setBackgroundColor(Color.rgb(34, 37, 44))
+                            // Actual bitmap decoding happens after the dialog is shown.
                         }
+                        pendingThumbs.add(thumb to item)
                         cell.addView(thumb, FrameLayout.LayoutParams(-1, -1))
                         if (item.kind == "Video") {
                             cell.addView(TextView(this).apply {
@@ -1095,6 +1074,75 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 (resources.displayMetrics.widthPixels * 0.96f).toInt(),
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             )
+
+            // Load thumbnails sequentially in the background. Use sampled images and
+            // scaled video frames so large gallery files do not fill the app's RAM.
+            Thread {
+                pendingThumbs.forEach { (target, entry) ->
+                    var bitmap: Bitmap? = null
+                    try {
+                        if (entry.kind == "Image") {
+                            val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            contentResolver.openInputStream(entry.uri)?.use { stream ->
+                                bitmap = BitmapFactory.decodeStream(stream, null, options)
+                            }
+                        } else if (entry.kind == "Video") {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(this@MainActivity, entry.uri)
+                                bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    retriever.getScaledFrameAtTime(
+                                        1_000_000L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                        320,
+                                        180
+                                    ) ?: retriever.getScaledFrameAtTime(
+                                        0L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                        320,
+                                        180
+                                    )
+                                } else {
+                                    retriever.getFrameAtTime(
+                                        1_000_000L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                    ) ?: retriever.getFrameAtTime(
+                                        0L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                    )
+                                }
+                                bitmap?.let { frame ->
+                                    if (frame.width > 480 || frame.height > 480) {
+                                        val scale = minOf(480f / frame.width, 480f / frame.height)
+                                        val small = Bitmap.createScaledBitmap(
+                                            frame,
+                                            (frame.width * scale).toInt().coerceAtLeast(1),
+                                            (frame.height * scale).toInt().coerceAtLeast(1),
+                                            true
+                                        )
+                                        if (small !== frame) frame.recycle()
+                                        bitmap = small
+                                    }
+                                }
+                            } finally {
+                                try { retriever.release() } catch (_: Exception) { }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Keep the placeholder if this particular file cannot be decoded.
+                    }
+                    val result = bitmap
+                    if (result != null) {
+                        runOnUiThread {
+                            if (!isFinishing && target.isAttachedToWindow && activeDialog?.isShowing == true) {
+                                target.setImageBitmap(result)
+                            } else if (!result.isRecycled) {
+                                result.recycle()
+                            }
+                        }
+                    }
+                }
+            }.start()
         }
 
         fun openInAppAudioBrowser(tab: String = "Music") {
