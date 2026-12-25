@@ -82,9 +82,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var editorRatio: String = "9:16"
     private var projectAdvancedExpanded: Boolean = false
     private var projectImportPending: Boolean = false
+    private var photoDisplayMode: String = "Auto"
+    private var defaultPhotoDurationSec: Float = 4.5f
     private var editorText: String = ""
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -153,6 +157,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         splashHandler.removeCallbacks(splashRunnable)
         splashHandler.postDelayed(splashRunnable, 1500L)
     }
+
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
         if (ttsReady) {
@@ -213,9 +218,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun home() {
         splashHandler.removeCallbacks(splashRunnable)
         currentScreen = "AI Studio Pro"
-
-        val density = resources.displayMetrics.density
-        fun dp(value: Int): Int = (value * density).toInt()
 
         val root = android.widget.RelativeLayout(this).apply {
             setBackgroundColor(Color.rgb(11, 12, 14))
@@ -401,29 +403,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         setContentView(root)
     }
-    private fun projectCreate() {
-        setup("Create Project")
 
-        // Header actions
+    private fun projectCreate() {
+        splashHandler.removeCallbacks(splashRunnable)
+        currentScreen = "Create Project"
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(11, 12, 14))
+            setPadding(dp(16), dp(36), dp(16), dp(24))
+        }
+
+        // Top bar: X on left, Import pill on right
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val closeButton = Button(this).apply {
+        val closeButton = TextView(this).apply {
             text = "✕"
-            textSize = 22f
-            isAllCaps = false
+            textSize = 24f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(4), dp(6), dp(16), dp(6))
             setOnClickListener { home() }
         }
-        header.addView(closeButton, LinearLayout.LayoutParams(0, 52, 1f))
-        val importButton = Button(this).apply {
+        header.addView(closeButton, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val importButton = TextView(this).apply {
             text = "⇩  Import"
-            textSize = 16f
-            isAllCaps = false
+            textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(38, 38, 38))
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.rgb(24, 25, 28))
+                setStroke(dp(1), Color.rgb(62, 65, 72))
+            }
+            setPadding(dp(18), dp(10), dp(18), dp(10))
             setOnClickListener {
                 projectImportPending = true
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -434,93 +449,188 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 startActivityForResult(intent, editorPhotosRequest)
             }
         }
-        header.addView(importButton, LinearLayout.LayoutParams(-2, 52))
-        base.addView(header)
+        header.addView(importButton)
+        root.addView(header)
 
-        val topSpace = TextView(this).apply { text = "" }
-        base.addView(topSpace, LinearLayout.LayoutParams(1, 34))
-
-        label("Project name")
+        // Project name
+        root.addView(TextView(this).apply {
+            text = "Project name"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(24), 0, dp(8))
+        })
         val nameInput = EditText(this).apply {
             setSingleLine(true)
             setText(editorProjectName.takeUnless { it == "Untitled video" } ?: "")
             hint = "Enter project name"
-            textSize = 20f
+            textSize = 16f
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            setPadding(16, 14, 16, 14)
-            setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(95, 95, 95)))
+            setHintTextColor(Color.rgb(120, 124, 132))
+            setPadding(0, dp(10), 0, dp(12))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(60, 62, 68))
         }
-        base.addView(nameInput, LinearLayout.LayoutParams(-1, -2).apply {
-            height = 64
+        root.addView(nameInput, LinearLayout.LayoutParams(-1, -2))
+
+        // Aspect ratio
+        root.addView(TextView(this).apply {
+            text = "Aspect ratio"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(24), 0, dp(14))
         })
 
-        val gap = TextView(this).apply { text = "" }
-        base.addView(gap, LinearLayout.LayoutParams(1, 42))
-        label("Aspect ratio")
-
         val ratios = listOf("16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "2.35:1")
-        val ratioIcons = mapOf("16:9" to "▶", "9:16" to "♪", "1:1" to "◎", "4:3" to "▭", "3:4" to "▯", "4:5" to "▯", "2.35:1" to "▬")
-        val ratioRows = listOf(ratios.take(4), ratios.drop(4))
-        ratioRows.forEach { rowRatios ->
+        val ratioIcons = mapOf(
+            "16:9" to "▶",
+            "9:16" to "♪",
+            "1:1" to "◎",
+            "4:3" to "▭",
+            "3:4" to "▯",
+            "4:5" to "▯",
+            "2.35:1" to "▬"
+        )
+        listOf(ratios.take(4), ratios.drop(4)).forEach { rowRatios ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+                gravity = Gravity.CENTER_VERTICAL
             }
             rowRatios.forEach { ratio ->
                 val selected = editorRatio == ratio
                 val item = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setPadding(4, 10, 4, 10)
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
                     setOnClickListener { editorRatio = ratio; projectCreate() }
                 }
-                val iconView = TextView(this).apply {
+                val box = TextView(this).apply {
                     text = ratioIcons[ratio] ?: "□"
-                    textSize = 30f
+                    textSize = 20f
                     gravity = Gravity.CENTER
-                    setTextColor(if (selected) Color.rgb(255, 65, 72) else Color.WHITE)
-                    if (selected) setBackgroundColor(Color.rgb(48, 25, 27))
-                    setPadding(14, 10, 14, 10)
+                    setTextColor(if (selected) Color.rgb(255, 68, 74) else Color.WHITE)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (selected) Color.rgb(46, 22, 24) else Color.TRANSPARENT)
+                    }
                 }
-                item.addView(iconView, LinearLayout.LayoutParams(72, 72))
+                item.addView(box, LinearLayout.LayoutParams(dp(56), dp(56)))
                 item.addView(TextView(this).apply {
                     text = ratio
-                    textSize = 14f
+                    textSize = 13f
                     gravity = Gravity.CENTER
-                    setTextColor(if (selected) Color.rgb(255, 75, 82) else Color.LTGRAY)
-                    setPadding(0, 4, 0, 0)
+                    setTextColor(if (selected) Color.rgb(255, 76, 82) else Color.rgb(176, 180, 188))
+                    setPadding(0, dp(6), 0, 0)
                 })
                 row.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
             }
-            base.addView(row, LinearLayout.LayoutParams(-1, -2))
+            repeat(4 - rowRatios.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            root.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(8)
+            })
         }
 
-        val advancedButton = Button(this).apply {
-            text = if (projectAdvancedExpanded) "Advanced  ⌃" else "Advanced  ﹀"
-            textSize = 16f
-            isAllCaps = false
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setTextColor(Color.LTGRAY)
-            setBackgroundColor(Color.TRANSPARENT)
+        // Advanced toggle
+        val advancedToggle = TextView(this).apply {
+            text = if (projectAdvancedExpanded) "Advanced  ⌃" else "Advanced  ⌄"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(16), 0, dp(12))
             setOnClickListener { projectAdvancedExpanded = !projectAdvancedExpanded; projectCreate() }
         }
-        val advancedParams = LinearLayout.LayoutParams(-1, 56).apply { topMargin = 24 }
-        base.addView(advancedButton, advancedParams)
+        root.addView(advancedToggle)
+
         if (projectAdvancedExpanded) {
-            label("Resolution: ${if (editorRatio == "16:9") "1280 × 720" else if (editorRatio == "1:1") "720 × 720" else "720 × 1280"}")
-            label("Frame rate: 30 FPS (default)")
-            label("ये सेटिंग्स मौजूदा MP4 export प्रक्रिया के अनुसार लागू होंगी।")
+            root.addView(TextView(this).apply {
+                text = "Photo display mode"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(0, dp(10), 0, dp(14))
+            })
+
+            val modes = listOf(
+                Triple("Fit", "⛶", "Fit"),
+                Triple("Fill", "⬚", "Fill"),
+                Triple("Auto", "🖼", "Auto")
+            )
+            val modeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            modes.forEach { (mode, icon, title) ->
+                val selected = photoDisplayMode == mode
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
+                    setOnClickListener { photoDisplayMode = mode; projectCreate() }
+                }
+                val box = TextView(this).apply {
+                    text = icon
+                    textSize = 20f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.rgb(255, 68, 74) else Color.rgb(185, 189, 196))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (selected) Color.rgb(46, 22, 24) else Color.TRANSPARENT)
+                    }
+                }
+                item.addView(box, LinearLayout.LayoutParams(dp(56), dp(56)))
+                item.addView(TextView(this).apply {
+                    text = title
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.rgb(255, 76, 82) else Color.rgb(176, 180, 188))
+                    setPadding(0, dp(6), 0, 0)
+                })
+                modeRow.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            root.addView(modeRow)
+
+            // Default photo duration row
+            val durationRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(22), 0, dp(10))
+                setOnClickListener {
+                    val steps = listOf(3.0f, 4.5f, 6.0f, 8.0f)
+                    val nextIdx = (steps.indexOf(defaultPhotoDurationSec) + 1) % steps.size
+                    defaultPhotoDurationSec = steps[nextIdx]
+                    newsPhotoSeconds = defaultPhotoDurationSec.toInt().coerceAtLeast(1)
+                    projectCreate()
+                }
+            }
+            durationRow.addView(TextView(this).apply {
+                text = "Default photo duration"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            durationRow.addView(TextView(this).apply {
+                text = "${defaultPhotoDurationSec}s"
+                textSize = 15f
+                setTextColor(Color.rgb(255, 76, 82))
+            })
+            root.addView(durationRow)
         }
 
-        val createButton = Button(this).apply {
+        // Bottom pill Create button
+        val createButton = TextView(this).apply {
             text = "Create"
-            textSize = 20f
-            isAllCaps = false
+            textSize = 16f
             setTextColor(Color.WHITE)
-            setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(255, 62, 68)))
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.rgb(255, 68, 74))
+            }
+            setPadding(0, dp(16), 0, dp(16))
             setOnClickListener {
                 editorProjectName = nameInput.text.toString().trim().ifEmpty { "Untitled video" }
+                newsPhotoSeconds = defaultPhotoDurationSec.toInt().coerceAtLeast(1)
                 if (!projectImportPending) editorPhotos.clear()
                 editorAudioUri = null
                 editorAudioName = null
@@ -529,13 +639,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 videoEditor()
             }
         }
-        val createParams = LinearLayout.LayoutParams(-1, 64).apply {
-            leftMargin = 24
-            rightMargin = 24
-            topMargin = 24
-            bottomMargin = 28
-        }
-        base.addView(createButton, createParams)
+        root.addView(createButton, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(20)
+            rightMargin = dp(20)
+            topMargin = dp(32)
+            bottomMargin = dp(16)
+        })
+
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.rgb(11, 12, 14))
+            addView(root)
+        })
     }
 
     private fun videoEditor() {
@@ -979,550 +1094,4 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun argbBitmapToYuv420(bitmap: Bitmap, output: ByteBuffer, width: Int, height: Int) {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val frameSize = width * height
-        val ySize = frameSize
-        val uvSize = frameSize / 4
-        val yuv = ByteArray(frameSize + 2 * uvSize)
-        var yIndex = 0
-        var uIndex = ySize
-        var vIndex = ySize + uvSize
-
-        for (row in 0 until height) {
-            for (col in 0 until width) {
-                val c = pixels[row * width + col]
-                val r = Color.red(c)
-                val g = Color.green(c)
-                val b = Color.blue(c)
-                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                yuv[yIndex++] = y.coerceIn(0, 255).toByte()
-                if (row % 2 == 0 && col % 2 == 0) {
-                    yuv[uIndex++] = u.coerceIn(0, 255).toByte()
-                    yuv[vIndex++] = v.coerceIn(0, 255).toByte()
-                }
-            }
-        }
-        output.put(yuv)
-    }
-
-    private fun saveMp4ToDownloads(source: File, fileName: String): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = android.content.ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw Exception("Downloads में वीडियो नहीं बनाया जा सका")
-            try {
-                contentResolver.openOutputStream(uri)?.use { output ->
-                    source.inputStream().use { it.copyTo(output) }
-                } ?: throw Exception("वीडियो सेव नहीं हो पाया")
-                val done = android.content.ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                contentResolver.update(uri, done, null, null)
-                return "Downloads/AI Studio Pro"
-            } catch (e: Exception) {
-                contentResolver.delete(uri, null, null)
-                throw e
-            }
-        } else {
-            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AI Studio Pro")
-            if (!dir.exists() && !dir.mkdirs()) throw Exception("वीडियो फोल्डर नहीं बन पाया")
-            val target = File(dir, fileName)
-            source.copyTo(target, overwrite = true)
-            return target.absolutePath
-        }
-    }
-
-    private fun voiceClone() {
-        setup("Voice Clone")
-        label("अपनी या अनुमति प्राप्त आवाज़ का sample चुनें।")
-        label("Mode चुनें:")
-        button(if (cloneMode == "Offline") "✓ Offline Mode (फोन पर)" else "Offline Mode (फोन पर)") {
-            cloneMode = "Offline"
-            voiceClone()
-        }
-        button(if (cloneMode == "Online") "✓ Online Mode (इंटरनेट)" else "Online Mode (इंटरनेट)") {
-            cloneMode = "Online"
-            voiceClone()
-        }
-        label("चुना गया मोड: $cloneMode")
-        label("⭐ Default News Anchor Voice: आपकी भेजी हुई रिकॉर्डिंग")
-        button("⭐ मेरी Default News Anchor Voice चुनें") { useBundledNewsVoice() }
-        button("▶ Default Voice Sample सुनें") { playBundledNewsVoice() }
-
-        voiceFileLabel = TextView(this).apply {
-            text = selectedVoiceName?.let { "चुनी गई फाइल: $it" } ?: "अभी कोई audio नहीं चुना गया"
-            textSize = 14f
-            setTextColor(Color.rgb(190, 220, 255))
-            setPadding(0, 8, 0, 18)
-        }
-        base.addView(voiceFileLabel)
-        button("🎵 Gallery / Files से Audio चुनें") { pickVoiceAudio() }
-        button("चुना हुआ Audio हटाएँ") {
-            selectedVoiceUri = null
-            selectedVoiceName = null
-            voiceFileLabel?.text = "अभी कोई audio नहीं चुना गया"
-        }
-        label("Supported formats: MP3, WAV, M4A और अन्य audio files।")
-        label("Default sample ऐप में शामिल है और preview किया जा सकता है। यह रिकॉर्डिंग अभी voice-cloning model नहीं है; इससे नया speech generate करने के लिए अलग cloning engine/server जरूरी होगा।")
-        label(if (cloneMode == "Offline") "Offline मॉडल फोन में डाउनलोड होकर चलेगा; मॉडल का आकार और फोन की क्षमता इसकी गति तय करेंगे।" else "Online मॉडल के लिए सुरक्षित server/API connection चाहिए; API key ऐप में सीधे नहीं रखेंगे।")
-        button("चुनी हुई Voice सुनें") {
-            val uri = selectedVoiceUri
-            if (uri == null) toast("पहले voice sample चुनें") else playAudio(uri)
-        }
-        button("Voice Clone तैयार करें") {
-            if (selectedVoiceUri == null) toast("पहले अपनी audio recording चुनें")
-            else toast("Voice sample तैयार है। असली voice cloning के लिए compatible AI engine और सुरक्षित server connection अगला चरण है।")
-        }
-        button("वापस") { home() }
-    }
-
-
-    private fun useBundledNewsVoice() {
-        try {
-            val out = File(cacheDir, "default_news_anchor.mp3")
-            assets.open("default_news_anchor.mp3").use { input ->
-                FileOutputStream(out).use { output -> input.copyTo(output) }
-            }
-            selectedVoiceUri = Uri.fromFile(out)
-            selectedVoiceName = "My Default News Voice (included sample)"
-            voiceFileLabel?.text = "चुनी गई फाइल: $selectedVoiceName"
-            toast("आपकी Default News Anchor Voice चुन ली गई")
-        } catch (e: Exception) {
-            toast("Default voice sample नहीं खुला: ${e.message}")
-        }
-    }
-
-    private fun playBundledNewsVoice() {
-        try {
-            val afd = assets.openFd("default_news_anchor.mp3")
-            samplePlayer?.release()
-            samplePlayer = MediaPlayer().apply {
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
-                prepare()
-                start()
-            }
-            afd.close()
-        } catch (e: Exception) {
-            toast("Audio preview नहीं चल पाया: ${e.message}")
-        }
-    }
-
-    private fun playAudio(uri: Uri) {
-        try {
-            samplePlayer?.release()
-            samplePlayer = MediaPlayer().apply {
-                setDataSource(this@MainActivity, uri)
-                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
-                prepare()
-                start()
-            }
-        } catch (e: Exception) {
-            toast("Audio नहीं चल पाया: ${e.message}")
-        }
-    }
-
-    private fun pickVoiceAudio() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/*"
-        }
-        startActivityForResult(intent, pickVoiceRequest)
-    }
-
-    private fun talkingPhoto() {
-        setup("Realistic Talking Photo")
-        label("फोटो और आवाज़ चुनें। असली lip-sync बनाने के लिए AI engine अभी जोड़ना बाकी है।")
-
-        label(talkingPhotoImageName?.let { "फोटो: $it" } ?: "अभी फोटो नहीं चुनी गई")
-        button("🖼 Gallery से Photo चुनें") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
-            }
-            startActivityForResult(intent, talkingPhotoImageRequest)
-        }
-
-        label(talkingPhotoAudioName?.let { "Audio: $it" } ?: "अभी audio नहीं चुना गया")
-        button("🎵 Gallery / Files से Audio चुनें") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "audio/*"
-            }
-            startActivityForResult(intent, talkingPhotoAudioRequest)
-        }
-
-        button("चुनी हुई Photo और Audio हटाएँ") {
-            talkingPhotoImageUri = null
-            talkingPhotoAudioUri = null
-            talkingPhotoImageName = null
-            talkingPhotoAudioName = null
-            talkingPhoto()
-        }
-
-        button("Talking Photo बनाएँ") {
-            if (talkingPhotoImageUri == null) {
-                toast("पहले फोटो चुनें")
-            } else if (talkingPhotoAudioUri == null) {
-                toast("पहले audio चुनें")
-            } else {
-                toast("Photo और audio चुन लिए गए हैं। असली lip-sync AI engine अभी integrate करना बाकी है।")
-            }
-        }
-
-        label("Supported audio: MP3, WAV, M4A और फोन द्वारा समर्थित अन्य formats।")
-        label("नोट: अभी यह स्क्रीन फोटो और audio चुनती है। यह अभी बोलते चेहरे का MP4 नहीं बनाती।")
-        button("वापस") { home() }
-    }
-
-    private fun textToVoice() {
-        setup("Text to Voice")
-        label("अपना टेक्स्ट लिखें:")
-
-        val input = EditText(this).apply {
-            minLines = 5
-            hint = "यहाँ टेक्स्ट लिखें..."
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-            setPadding(16, 16, 16, 16)
-            setBackgroundColor(Color.rgb(41, 43, 56))
-        }
-        base.addView(input, LinearLayout.LayoutParams(-1, -2))
-
-        button("हिंदी आवाज़ में सुनें") {
-            val text = input.text.toString().trim()
-            if (text.isEmpty()) {
-                toast("पहले टेक्स्ट लिखें")
-            } else if (!ttsReady) {
-                toast("फोन का TTS इंजन तैयार नहीं है")
-            } else {
-                val result = tts?.setLanguage(Locale("hi", "IN"))
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    toast("फोन में हिंदी voice data इंस्टॉल करें")
-                } else {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-hi")
-                }
-            }
-        }
-
-        button("English Voice में सुनें") {
-            val text = input.text.toString().trim()
-            if (text.isEmpty()) {
-                toast("पहले टेक्स्ट लिखें")
-            } else if (!ttsReady) {
-                toast("TTS तैयार नहीं है")
-            } else {
-                val result = tts?.setLanguage(Locale.US)
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    toast("English voice data उपलब्ध नहीं है")
-                } else {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-en")
-                }
-            }
-        }
-
-        button("आवाज़ रोकें") { tts?.stop() }
-        button("वापस") { tts?.stop(); home() }
-    }
-
-    private fun pickImage() {
-        gifSettings()
-    }
-
-    private fun gifSettings() {
-        setup("Image to GIF")
-        label("फोटो चुनकर animated GIF बनाएँ।")
-        label("GIF की अवधि चुनें:")
-        listOf(5, 10, 15).forEach { seconds ->
-            button(if (gifDurationSeconds == seconds) "✓ $seconds सेकंड" else "$seconds सेकंड") {
-                gifDurationSeconds = seconds
-                gifSettings()
-            }
-        }
-        label("GIF Speed:")
-        listOf(0.5f, 1.0f, 1.5f).forEach { speed ->
-            val title = when (speed) {
-                0.5f -> "धीमी (0.5x)"
-                1.0f -> "सामान्य (1x)"
-                else -> "तेज़ (1.5x)"
-            }
-            button(if (gifSpeed == speed) "✓ $title" else title) {
-                gifSpeed = speed
-                gifSettings()
-            }
-        }
-        label("GIF Quality / Size:")
-        listOf(240, 360, 480).forEach { size ->
-            button(if (gifQuality == size) "✓ $size × $size" else "$size × $size") {
-                gifQuality = size
-                gifSettings()
-            }
-        }
-        label("नोट: बड़ी quality और लंबी अवधि में GIF बनने में अधिक समय और स्टोरेज लगेगा।")
-        button("Gallery से फोटो चुनें") {
-            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-            startActivityForResult(intent, pickImageRequest)
-        }
-        button("वापस") { home() }
-    }
-
-    @Deprecated("Legacy callback retained for compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == editorPhotosRequest && resultCode == RESULT_OK) {
-            editorPhotos.clear()
-            data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { editorPhotos.add(it) } }
-            if (editorPhotos.isEmpty()) data?.data?.let { editorPhotos.add(it) }
-            toast("${editorPhotos.size} फोटो क्लिप जोड़ी गईं")
-            if (projectImportPending) projectCreate() else videoEditor()
-        } else if (requestCode == editorPhotosRequest && projectImportPending) {
-            projectImportPending = false
-            projectCreate()
-        } else if (requestCode == editorAudioRequest && resultCode == RESULT_OK) {
-            data?.data?.let { editorAudioUri = it; editorAudioName = queryDisplayName(it) ?: "Audio selected" }
-            videoEditor()
-        } else if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
-            data?.data?.let { createGif(it) }
-        } else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
-            newsPhotoUris.clear()
-            data?.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { newsPhotoUris.add(it) }
-            }
-            if (newsPhotoUris.isEmpty()) data?.data?.let { newsPhotoUris.add(it) }
-            toast("${newsPhotoUris.size} फोटो चुनी गईं")
-            newsVideoMaker()
-        } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
-            data?.data?.let { uri ->
-                selectedVoiceUri = uri
-                val name = queryDisplayName(uri) ?: "Audio file selected"
-                selectedVoiceName = name
-                voiceFileLabel?.text = "चुनी गई फाइल: $name"
-                toast("Audio चुन लिया गया")
-            }
-        } else if (requestCode == talkingPhotoImageRequest && resultCode == RESULT_OK) {
-            data?.data?.let { uri ->
-                talkingPhotoImageUri = uri
-                talkingPhotoImageName = queryDisplayName(uri) ?: "Photo selected"
-                talkingPhoto()
-            }
-        } else if (requestCode == talkingPhotoAudioRequest && resultCode == RESULT_OK) {
-            data?.data?.let { uri ->
-                talkingPhotoAudioUri = uri
-                talkingPhotoAudioName = queryDisplayName(uri) ?: "Audio selected"
-                talkingPhoto()
-            }
-        }
-    }
-
-
-    private fun queryDisplayName(uri: Uri): String? {
-        return try {
-            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0) cursor.getString(index) else null
-                } else null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun createGif(uri: Uri) {
-        setup("GIF बनाई जा रही है...")
-        label("कृपया ऐप खुला रखें। छोटी फोटो और कम frames से GIF जल्दी बनेगी।")
-
-        Thread {
-            var source: Bitmap? = null
-            try {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, bounds)
-                } ?: throw Exception("फोटो पढ़ी नहीं जा सकी")
-
-                var sample = 1
-                while (bounds.outWidth / sample > 1200 ||
-                    bounds.outHeight / sample > 1200) {
-                    sample *= 2
-                }
-
-                val decodeOptions = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-
-                source = contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, decodeOptions)
-                } ?: throw Exception("फोटो decode नहीं हुई")
-
-                val width = gifQuality
-                val height = gifQuality
-                val frameCount = gifDurationSeconds * 6
-                val frameDelayMs = (1000f / 6f / gifSpeed).toLong().coerceAtLeast(40L)
-                val outputName = "AIStudio_${System.currentTimeMillis()}.gif"
-                val savedLocation = saveGif(outputName) { outputStream ->
-                    val encoder = GifEncoder(outputStream, width, height, 0)
-                    val options = ImageOptions().setDelay(frameDelayMs, TimeUnit.MILLISECONDS)
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-                    for (i in 0 until frameCount) {
-                        val frame = Bitmap.createBitmap(
-                            width, height, Bitmap.Config.ARGB_8888
-                        )
-                        try {
-                            val canvas = Canvas(frame)
-                            canvas.drawColor(Color.BLACK)
-
-                            val progress = i.toFloat() / (frameCount - 1)
-                            val zoom = 1.0f + 0.07f *
-                                (0.5f - 0.5f * kotlin.math.cos(progress * 2.0 * Math.PI).toFloat())
-
-                            val scale = maxOf(
-                                width.toFloat() / source!!.width,
-                                height.toFloat() / source!!.height
-                            ) * zoom
-
-                            val drawWidth = source!!.width * scale
-                            val drawHeight = source!!.height * scale
-                            val left = (width - drawWidth) / 2f
-                            val top = (height - drawHeight) / 2f
-
-                            canvas.drawBitmap(
-                                source!!,
-                                null,
-                                RectF(left, top, left + drawWidth, top + drawHeight),
-                                paint
-                            )
-
-                            val pixels = IntArray(width * height)
-                            frame.getPixels(pixels, 0, width, 0, 0, width, height)
-                            val rgb = Array(height) { y ->
-                                IntArray(width) { x ->
-                                    pixels[y * width + x] and 0x00FFFFFF
-                                }
-                            }
-
-                            encoder.addImage(rgb, options)
-                        } finally {
-                            frame.recycle()
-                        }
-                    }
-                    encoder.finishEncoding()
-                }
-
-                runOnUiThread {
-                    setup("GIF तैयार है!")
-                    label("फाइल: $outputName")
-                    label("Resolution: $width × $height")
-                    label("Frames: $frameCount | चुनी अवधि: $gifDurationSeconds सेकंड | Speed: ${gifSpeed}x")
-                    label("स्थान: $savedLocation")
-                    button("दूसरी GIF बनाएँ") { gifSettings() }
-                    button("Home") { home() }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    setup("GIF नहीं बन पाई")
-                    label(e.message ?: "अज्ञात त्रुटि")
-                    button("दोबारा कोशिश करें") { pickImage() }
-                    button("Home") { home() }
-                }
-            } finally {
-                source?.recycle()
-            }
-        }.start()
-    }
-
-    private fun saveGif(
-        fileName: String,
-        writeContent: (java.io.OutputStream) -> Unit
-    ): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = android.content.ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/gif")
-                put(
-                    MediaStore.MediaColumns.RELATIVE_PATH,
-                    Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro"
-                )
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-
-            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-            val itemUri = contentResolver.insert(collection, values)
-                ?: throw Exception("Downloads में फाइल नहीं बन सकी")
-
-            try {
-                val output = contentResolver.openOutputStream(itemUri)
-                    ?: throw Exception("फाइल में डेटा नहीं लिखा जा सका")
-                output.use { writeContent(it) }
-
-                val completed = android.content.ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                contentResolver.update(itemUri, completed, null, null)
-                return "Downloads/AI Studio Pro"
-            } catch (e: Exception) {
-                contentResolver.delete(itemUri, null, null)
-                throw e
-            }
-        } else {
-            val directory = File(
-                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                "AI Studio Pro"
-            )
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw Exception("फोल्डर नहीं बन सका")
-            }
-            val file = File(directory, fileName)
-            FileOutputStream(file).use { writeContent(it) }
-            return file.absolutePath
-        }
-    }
-
-    private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    }
-
-    override fun onBackPressed() {
-        when (currentScreen) {
-            "AI Studio Pro" -> {
-                AlertDialog.Builder(this)
-                    .setTitle("Exit AI Studio Pro?")
-                    .setMessage("क्या आप ऐप बंद करना चाहते हैं?")
-                    .setNegativeButton("नहीं", null)
-                    .setPositiveButton("हाँ") { _, _ -> finish() }
-                    .show()
-            }
-            "Video Editor" -> projectCreate()
-            "Create Project" -> home()
-            "Text Layer" -> videoEditor()
-            "MP4 Export हो रहा है..." -> videoEditor()
-            "Export Complete", "Export Error" -> videoEditor()
-            "MP4 वीडियो बनाया जा रहा है..." -> newsVideoMaker()
-            "GIF बनाई जा रही है..." -> gifSettings()
-            "News Video तैयार है!", "वीडियो नहीं बन पाया",
-            "GIF तैयार है!", "GIF नहीं बन पाई" -> home()
-            else -> home()
-        }
-    }
-
-    override fun onDestroy() {
-        splashHandler.removeCallbacks(splashRunnable)
-        samplePlayer?.release()
-        samplePlayer = null
-        tts?.stop()
-        tts?.shutdown()
-        super.onDestroy()
-    }
-}
+    private fun argbBitmapToYuv420(bitmap: Bitmap, output
