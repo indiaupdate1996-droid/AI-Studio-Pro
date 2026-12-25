@@ -37,6 +37,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val pickVoiceRequest = 42
     private val talkingPhotoImageRequest = 43
     private val talkingPhotoAudioRequest = 44
+    private val newsPhotosRequest = 45
+    private val newsPhotoUris = mutableListOf<Uri>()
+    private var newsPhotoSeconds: Int = 4
+    private var newsRatio: String = "9:16"
     private var talkingPhotoImageUri: Uri? = null
     private var talkingPhotoAudioUri: Uri? = null
     private var talkingPhotoImageName: String? = null
@@ -120,6 +124,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         button("🎭 Realistic Talking Photo") { talkingPhoto() }
 
+        button("📰 News Video Maker") { newsVideoMaker() }
+
         button("🎬 Cinematic Image Video") {
             setup("Cinematic Image Video")
             label("यह फीचर अभी तैयार नहीं है। असली MP4 cinematic video के लिए image-to-video AI मॉडल या ऑनलाइन सेवा जोड़नी होगी।")
@@ -128,6 +134,65 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         label("AI Studio Pro • Version 0.4.0")
+    }
+
+    private fun newsVideoMaker() {
+        setup("News Video Maker")
+        label("India Update के लिए फोटो और हिंदी स्क्रिप्ट से न्यूज़ वीडियो तैयार करें।")
+        label("चुनी गई फोटो: ${newsPhotoUris.size}")
+
+        button("🖼 एक साथ कई फोटो चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            startActivityForResult(intent, newsPhotosRequest)
+        }
+
+        label("हर फोटो की अवधि:")
+        listOf(3, 4, 5, 6, 8).forEach { seconds ->
+            button(if (newsPhotoSeconds == seconds) "✓ $seconds सेकंड" else "$seconds सेकंड") {
+                newsPhotoSeconds = seconds
+                newsVideoMaker()
+            }
+        }
+
+        label("वीडियो अनुपात:")
+        listOf("9:16", "16:9", "4:5", "1:1").forEach { ratio ->
+            button(if (newsRatio == ratio) "✓ $ratio" else ratio) {
+                newsRatio = ratio
+                newsVideoMaker()
+            }
+        }
+
+        val scriptInput = EditText(this).apply {
+            minLines = 5
+            hint = "यहाँ हिंदी न्यूज़ स्क्रिप्ट पेस्ट करें..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(16, 16, 16, 16)
+            setBackgroundColor(Color.rgb(41, 43, 56))
+        }
+        base.addView(scriptInput, LinearLayout.LayoutParams(-1, -2))
+
+        label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
+        label("अगले चरण में इन्हीं सेटिंग्स से MP4 वीडियो रेंडरिंग, हिंदी वॉइसओवर, हेडलाइन और सबटाइटल जोड़े जाएँगे।")
+
+        button("फोटो चयन हटाएँ") {
+            newsPhotoUris.clear()
+            newsVideoMaker()
+        }
+        button("आगे बढ़ें") {
+            if (newsPhotoUris.isEmpty()) {
+                toast("पहले कम से कम एक फोटो चुनें")
+            } else if (scriptInput.text.toString().trim().isEmpty()) {
+                toast("पहले न्यूज़ स्क्रिप्ट लिखें या पेस्ट करें")
+            } else {
+                toast("फोटो और स्क्रिप्ट तैयार हैं। MP4 रेंडरिंग इंजन अगला चरण है।")
+            }
+        }
+        button("वापस") { home() }
     }
 
     private fun voiceClone() {
@@ -338,6 +403,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 talkingPhotoAudioName = queryDisplayName(uri) ?: "Audio selected"
                 talkingPhoto()
             }
+        }
+        else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
+            newsPhotoUris.clear()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    newsPhotoUris.add(clip.getItemAt(i).uri)
+                }
+            } ?: data?.data?.let { newsPhotoUris.add(it) }
+            toast("${newsPhotoUris.size} फोटो चुनी गईं")
+            newsVideoMaker()
         }
     }
 
