@@ -9,6 +9,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.view.View
+import java.nio.ByteBuffer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -41,6 +47,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val newsPhotoUris = mutableListOf<Uri>()
     private var newsPhotoSeconds: Int = 4
     private var newsRatio: String = "9:16"
+    private var newsHeadline: String = "India Update"
     private var talkingPhotoImageUri: Uri? = null
     private var talkingPhotoAudioUri: Uri? = null
     private var talkingPhotoImageName: String? = null
@@ -138,7 +145,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun newsVideoMaker() {
         setup("News Video Maker")
-        label("India Update के लिए फोटो और हिंदी स्क्रिप्ट से न्यूज़ वीडियो तैयार करें।")
+        label("India Update के लिए फोटो और हिंदी स्क्रिप्ट से MP4 न्यूज़ वीडियो बनाएँ।")
         label("चुनी गई फोटो: ${newsPhotoUris.size}")
 
         button("🖼 एक साथ कई फोटो चुनें") {
@@ -166,6 +173,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        val headlineInput = EditText(this).apply {
+            setSingleLine(true)
+            hint = "वीडियो की हेडलाइन (वैकल्पिक)"
+            setText(newsHeadline)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(16, 14, 16, 14)
+            setBackgroundColor(Color.rgb(41, 43, 56))
+        }
+        base.addView(headlineInput, LinearLayout.LayoutParams(-1, -2))
+
         val scriptInput = EditText(this).apply {
             minLines = 5
             hint = "यहाँ हिंदी न्यूज़ स्क्रिप्ट पेस्ट करें..."
@@ -177,22 +195,292 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         base.addView(scriptInput, LinearLayout.LayoutParams(-1, -2))
 
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
-        label("अगले चरण में इन्हीं सेटिंग्स से MP4 वीडियो रेंडरिंग, हिंदी वॉइसओवर, हेडलाइन और सबटाइटल जोड़े जाएँगे।")
+        label("यह संस्करण फोटो, हल्का zoom, हेडलाइन और स्क्रिप्ट टेक्स्ट के साथ MP4 बनाएगा। अभी वीडियो में आवाज़ शामिल नहीं है।")
 
         button("फोटो चयन हटाएँ") {
             newsPhotoUris.clear()
             newsVideoMaker()
         }
-        button("आगे बढ़ें") {
+        button("MP4 न्यूज़ वीडियो बनाएँ") {
+            newsHeadline = headlineInput.text.toString().trim().ifEmpty { "India Update" }
+            val script = scriptInput.text.toString().trim()
             if (newsPhotoUris.isEmpty()) {
                 toast("पहले कम से कम एक फोटो चुनें")
-            } else if (scriptInput.text.toString().trim().isEmpty()) {
+            } else if (script.isEmpty()) {
                 toast("पहले न्यूज़ स्क्रिप्ट लिखें या पेस्ट करें")
             } else {
-                toast("फोटो और स्क्रिप्ट तैयार हैं। MP4 रेंडरिंग इंजन अगला चरण है।")
+                renderNewsMp4(script, newsHeadline)
             }
         }
         button("वापस") { home() }
+    }
+
+    private fun renderNewsMp4(script: String, headline: String) {
+        setup("MP4 वीडियो बनाया जा रहा है...")
+        label("कृपया ऐप खुला रखें। फोटो की संख्या और अवधि के अनुसार समय लगेगा।")
+
+        Thread {
+            try {
+                val (width, height) = when (newsRatio) {
+                    "16:9" -> 1920 to 1080
+                    "4:5" -> 1080 to 1350
+                    "1:1" -> 1080 to 1080
+                    else -> 1080 to 1920
+                }
+                val outputName = "AIStudio_News_${System.currentTimeMillis()}.mp4"
+                val outputFile = File(cacheDir, outputName)
+                renderSilentMp4(outputFile, width, height, script, headline)
+
+                val saved = saveMp4ToDownloads(outputFile, outputName)
+                runOnUiThread {
+                    setup("News Video तैयार है!")
+                    label("फाइल: $outputName")
+                    label("Resolution: ${width} × ${height}")
+                    label("Photos: ${newsPhotoUris.size} | हर फोटो: $newsPhotoSeconds सेकंड")
+                    label("स्थान: $saved")
+                    label("नोट: यह MP4 अभी बिना voiceover के है। हिंदी narration और audio mixing अगला चरण है।")
+                    button("दूसरा वीडियो बनाएँ") { newsVideoMaker() }
+                    button("Home") { home() }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    setup("वीडियो नहीं बन पाया")
+                    label(e.message ?: "MP4 बनाने में त्रुटि हुई")
+                    button("दोबारा कोशिश करें") { newsVideoMaker() }
+                    button("Home") { home() }
+                }
+            }
+        }.start()
+    }
+
+    private fun renderSilentMp4(
+        output: File,
+        width: Int,
+        height: Int,
+        script: String,
+        headline: String
+    ) {
+        val mime = "video/avc"
+        val fps = 24
+        val bitRate = when {
+            width >= 1920 || height >= 1920 -> 8_000_000
+            else -> 5_000_000
+        }
+        val format = MediaFormat.createVideoFormat(mime, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        }
+
+        val encoder = MediaCodec.createEncoderByType(mime)
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var trackIndex = -1
+        val bufferInfo = MediaCodec.BufferInfo()
+        val frameDurationUs = 1_000_000L / fps
+        val totalFrames = newsPhotoUris.size * newsPhotoSeconds * fps
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (width * 0.045f).coerceAtLeast(28f)
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            setShadowLayer(4f, 2f, 2f, Color.BLACK)
+        }
+
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            var frameIndex = 0
+            for (photoUri in newsPhotoUris) {
+                val bitmap = contentResolver.openInputStream(photoUri)?.use {
+                    BitmapFactory.decodeStream(it)
+                } ?: throw Exception("एक फोटो पढ़ी नहीं जा सकी")
+
+                try {
+                    val photoFrames = newsPhotoSeconds * fps
+                    for (localFrame in 0 until photoFrames) {
+                        val progress = localFrame.toFloat() / photoFrames.coerceAtLeast(1)
+                        val zoom = 1.0f + 0.06f * progress
+                        val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(frame)
+                        canvas.drawColor(Color.BLACK)
+
+                        val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) * zoom
+                        val drawW = bitmap.width * scale
+                        val drawH = bitmap.height * scale
+                        val left = (width - drawW) / 2f
+                        val top = (height - drawH) / 2f
+                        canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
+
+                        val bandHeight = (height * 0.18f).toInt()
+                        val bandPaint = Paint().apply { color = Color.argb(205, 120, 0, 0) }
+                        canvas.drawRect(0f, height - bandHeight.toFloat(), width.toFloat(), height.toFloat(), bandPaint)
+
+                        val headlineText = headline.take(65)
+                        textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
+                        canvas.drawText(headlineText, width * 0.04f, height - bandHeight * 0.62f, textPaint)
+
+                        val scriptLine = script.replace('\n', ' ').take(100)
+                        val smallPaint = Paint(textPaint).apply {
+                            textSize = (width * 0.026f).coerceAtLeast(20f)
+                        }
+                        canvas.drawText(scriptLine, width * 0.04f, height - bandHeight * 0.22f, smallPaint)
+
+                        val inputIndex = encoder.dequeueInputBuffer(10_000)
+                        if (inputIndex >= 0) {
+                            val input = encoder.getInputBuffer(inputIndex)
+                                ?: throw Exception("Encoder input buffer उपलब्ध नहीं है")
+                            input.clear()
+                            argbBitmapToYuv420(frame, input, width, height)
+                            encoder.queueInputBuffer(
+                                inputIndex, 0, input.position(),
+                                frameIndex * frameDurationUs, 0
+                            )
+                            frameIndex++
+                        }
+                        frame.recycle()
+
+                        drainEncoder(encoder, bufferInfo, muxer) { index ->
+                            if (!muxerStarted) {
+                                trackIndex = muxer!!.addTrack(index)
+                                muxer!!.start()
+                                muxerStarted = true
+                            }
+                        }
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+
+            val eosIndex = encoder.dequeueInputBuffer(10_000)
+            if (eosIndex >= 0) {
+                encoder.queueInputBuffer(
+                    eosIndex, 0, 0, frameIndex * frameDurationUs,
+                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                )
+            }
+            while (true) {
+                val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000)
+                when {
+                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        if (!muxerStarted) {
+                            trackIndex = muxer.addTrack(encoder.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                    }
+                    outIndex >= 0 -> {
+                        val encoded = encoder.getOutputBuffer(outIndex)
+                        if (encoded != null && bufferInfo.size > 0 && muxerStarted) {
+                            encoded.position(bufferInfo.offset)
+                            encoded.limit(bufferInfo.offset + bufferInfo.size)
+                            muxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                        }
+                        encoder.releaseOutputBuffer(outIndex, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    }
+                }
+            }
+            if (!muxerStarted) throw Exception("MP4 encoder ने कोई video track नहीं बनाया")
+        } finally {
+            try { encoder.stop() } catch (_: Exception) {}
+            encoder.release()
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            muxer?.release()
+        }
+    }
+
+    private fun drainEncoder(
+        encoder: MediaCodec,
+        info: MediaCodec.BufferInfo,
+        muxer: MediaMuxer?,
+        onFormat: (MediaFormat) -> Unit
+    ) {
+        while (true) {
+            val index = encoder.dequeueOutputBuffer(info, 0)
+            when {
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormat(encoder.outputFormat)
+                index >= 0 -> {
+                    val buffer = encoder.getOutputBuffer(index)
+                    if (buffer != null && info.size > 0 && muxer != null) {
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        // The muxer is started by the format-change callback before samples arrive.
+                        try { muxer.writeSampleData(0, buffer, info) } catch (_: Exception) {}
+                    }
+                    encoder.releaseOutputBuffer(index, false)
+                }
+            }
+        }
+    }
+
+    private fun argbBitmapToYuv420(bitmap: Bitmap, output: ByteBuffer, width: Int, height: Int) {
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val frameSize = width * height
+        val ySize = frameSize
+        val uvSize = frameSize / 4
+        val yuv = ByteArray(frameSize + 2 * uvSize)
+        var yIndex = 0
+        var uIndex = ySize
+        var vIndex = ySize + uvSize
+
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val c = pixels[row * width + col]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                yuv[yIndex++] = y.coerceIn(0, 255).toByte()
+                if (row % 2 == 0 && col % 2 == 0) {
+                    yuv[uIndex++] = u.coerceIn(0, 255).toByte()
+                    yuv[vIndex++] = v.coerceIn(0, 255).toByte()
+                }
+            }
+        }
+        output.put(yuv)
+    }
+
+    private fun saveMp4ToDownloads(source: File, fileName: String): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("Downloads में वीडियो नहीं बनाया जा सका")
+            try {
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    source.inputStream().use { it.copyTo(output) }
+                } ?: throw Exception("वीडियो सेव नहीं हो पाया")
+                val done = android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, done, null, null)
+                return "Downloads/AI Studio Pro"
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AI Studio Pro")
+            if (!dir.exists() && !dir.mkdirs()) throw Exception("वीडियो फोल्डर नहीं बन पाया")
+            val target = File(dir, fileName)
+            source.copyTo(target, overwrite = true)
+            return target.absolutePath
+        }
     }
 
     private fun voiceClone() {
@@ -383,6 +671,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
             data?.data?.let { createGif(it) }
+        } else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
+            newsPhotoUris.clear()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { newsPhotoUris.add(it) }
+            }
+            if (newsPhotoUris.isEmpty()) data?.data?.let { newsPhotoUris.add(it) }
+            toast("${newsPhotoUris.size} फोटो चुनी गईं")
+            newsVideoMaker()
         } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
             data?.data?.let { uri ->
                 selectedVoiceUri = uri
