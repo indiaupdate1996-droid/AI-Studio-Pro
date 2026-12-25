@@ -211,31 +211,184 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun home() {
-        setup("AI Studio Pro")
-        val logo = resources.getIdentifier("app_logo", "drawable", packageName)
-        if (logo != 0) {
-            base.addView(ImageView(this).apply {
-                setImageResource(logo)
-                adjustViewBounds = true
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(0, 0, 0, 12)
-            }, LinearLayout.LayoutParams(-1, 210))
-        }
-        label("आपका AI Creation Studio • Version 0.6.0")
-        button("🎬 Professional Video Editor") { projectCreate() }
-        button("📰 News Video Maker") { newsVideoMaker() }
-        button("🎙 Voice Library / Voice Clone") { voiceClone() }
-        button("🔊 Text to Voice") { textToVoice() }
-        button("🖼 Image to GIF") { pickImage() }
-        button("🎭 Realistic Talking Photo") { talkingPhoto() }
-        button("🎞 Cinematic Image Video") {
-            setup("Cinematic Image Video")
-            label("असली cinematic image-to-video के लिए AI video model या सुरक्षित online service जोड़ना बाकी है।")
-            button("वापस") { home() }
-        }
-        label("AI Studio Pro • Version 0.6.0")
-    }
+        splashHandler.removeCallbacks(splashRunnable)
+        currentScreen = "AI Studio Pro"
 
+        val root = android.widget.RelativeLayout(this).apply {
+            setBackgroundColor(Color.rgb(11, 12, 14))
+        }
+
+        // Top bar
+        val topBar = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(36, 84, 36, 20)
+        }
+        topBar.addView(TextView(this).apply {
+            text = "👑"
+            textSize = 24f
+        })
+        val spacer = View(this)
+        topBar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        val iconConfigs = listOf(
+            "▶" to { newsVideoMaker() },
+            "?" to { toast("AI Studio Pro v0.6.0 — Create New से वीडियो बनाएं") },
+            "📢" to { voiceClone() },
+            "⚙" to { textToVoice() }
+        )
+        iconConfigs.forEach { (sym, action) ->
+            topBar.addView(TextView(this).apply {
+                text = sym
+                textSize = 20f
+                setTextColor(Color.WHITE)
+                setPadding(24, 8, 12, 8)
+                setOnClickListener { action() }
+            })
+        }
+        root.addView(
+            topBar,
+            android.widget.RelativeLayout.LayoutParams(
+                android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP)
+            }
+        )
+
+        // Bottom 5-tab navigation (purane sab functions yahin connected hain)
+        val bottomNav = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.rgb(17, 19, 23))
+            setPadding(0, 16, 0, 24)
+        }
+        data class NavTab(val icon: String, val label: String, val active: Boolean, val action: () -> Unit)
+        val tabs = listOf(
+            NavTab("⌂", "Home", false) {
+                setup("AI Studio Pro")
+                val logo = resources.getIdentifier("app_logo", "drawable", packageName)
+                if (logo != 0) {
+                    base.addView(ImageView(this).apply {
+                        setImageResource(logo)
+                        adjustViewBounds = true
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(0, 0, 0, 12)
+                    }, LinearLayout.LayoutParams(-1, 210))
+                }
+                label("आपका AI Creation Studio • Version 0.6.0")
+                button("🎬 Professional Video Editor") { projectCreate() }
+                button("📰 News Video Maker") { newsVideoMaker() }
+                button("🎙 Voice Library / Voice Clone") { voiceClone() }
+                button("🔊 Text to Voice") { textToVoice() }
+                button("🖼 Image to GIF") { pickImage() }
+                button("🎭 Realistic Talking Photo") { talkingPhoto() }
+                button("🎞 Cinematic Image Video") {
+                    setup("Cinematic Image Video")
+                    label("असली cinematic image-to-video के लिए AI video model या सुरक्षित online service जोड़ना बाकी है।")
+                    button("वापस") { home() }
+                }
+                button("Create Screen पर वापस") { home() }
+            },
+            NavTab("∞", "Mix", false) { pickImage() },
+            NavTab("⊕", "Create", true) { home() },
+            NavTab("🔔", "Inbox", false) { talkingPhoto() },
+            NavTab("👤", "Me", false) { voiceClone() }
+        )
+        tabs.forEach { tab ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setOnClickListener { tab.action() }
+            }
+            val color = if (tab.active) Color.WHITE else Color.rgb(126, 132, 144)
+            item.addView(TextView(this).apply {
+                text = tab.icon
+                textSize = 20f
+                setTextColor(color)
+                gravity = Gravity.CENTER
+            })
+            item.addView(TextView(this).apply {
+                text = tab.label
+                textSize = 11f
+                setTextColor(color)
+                gravity = Gravity.CENTER
+            })
+            bottomNav.addView(item, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(
+            bottomNav,
+            android.widget.RelativeLayout.LayoutParams(
+                android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                addRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM)
+            }
+        )
+
+        // Create New card (top-middle)
+        val createCard = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(255, 62, 60), Color.rgb(255, 106, 38))
+            ).apply {
+                cornerRadius = 36f
+            }
+            setOnClickListener { projectCreate() }
+        }
+        val plusCircle = TextView(this).apply {
+            text = "+"
+            textSize = 24f
+            setTextColor(Color.rgb(255, 66, 61))
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+        }
+        createCard.addView(plusCircle, LinearLayout.LayoutParams(76, 76).apply { bottomMargin = 14 })
+        createCard.addView(TextView(this).apply {
+            text = "Create New"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        root.addView(
+            createCard,
+            android.widget.RelativeLayout.LayoutParams(
+                android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                250
+            ).apply {
+                addRule(android.widget.RelativeLayout.BELOW, topBar.id)
+                leftMargin = 36
+                rightMargin = 36
+                topMargin = 20
+            }
+        )
+
+        // Empty-state prompt in center
+        val emptyHint = TextView(this).apply {
+            text = "Tap 'Create New' button to start\ncreating!"
+            textSize = 16f
+            setTextColor(Color.rgb(209, 213, 219))
+            gravity = Gravity.CENTER
+            setLineSpacing(8f, 1.15f)
+        }
+        root.addView(
+            emptyHint,
+            android.widget.RelativeLayout.LayoutParams(
+                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                addRule(android.widget.RelativeLayout.CENTER_IN_PARENT)
+            }
+        )
+
+        setContentView(root)
+    }
     private fun projectCreate() {
         setup("Create Project")
 
