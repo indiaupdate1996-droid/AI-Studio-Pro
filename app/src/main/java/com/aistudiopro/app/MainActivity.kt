@@ -654,70 +654,428 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun videoEditor() {
-        setup("Video Editor")
-        label("PROJECT  •  $editorProjectName  •  $editorRatio")
-        val preview = ImageView(this).apply {
+        splashHandler.removeCallbacks(splashRunnable)
+        currentScreen = "Video Editor"
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(11, 12, 14))
+            setPadding(dp(8), dp(12), dp(8), dp(8))
+        }
+
+        // Top section: Left rail + Preview + Right wheel
+        val topSection = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        // Left vertical rail
+        val leftRail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), 0, dp(8), 0)
+        }
+        val leftButtons = listOf(
+            "<" to { projectCreate() },
+            "↩" to {
+                if (editorPhotos.isNotEmpty()) {
+                    editorPhotos.removeAt(editorPhotos.lastIndex)
+                    toast("आखिरी क्लिप हटाई गई")
+                    videoEditor()
+                } else toast("Undo के लिए कोई क्लिप नहीं")
+            },
+            "↪" to { exportEditorVideo() },
+            "⛶" to { projectCreate() },
+            "⚙" to {
+                val steps = listOf(3, 4, 5, 6, 8)
+                val next = steps[(steps.indexOf(newsPhotoSeconds) + 1) % steps.size]
+                newsPhotoSeconds = next
+                toast("हर फोटो की अवधि: ${next}s")
+                videoEditor()
+            }
+        )
+        leftButtons.forEach { (sym, action) ->
+            leftRail.addView(TextView(this).apply {
+                text = sym
+                textSize = 20f
+                setTextColor(Color.rgb(210, 214, 222))
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setOnClickListener { action() }
+            })
+        }
+        topSection.addView(leftRail, LinearLayout.LayoutParams(dp(46), -2))
+
+        // Center preview canvas
+        val previewBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+        }
+        val preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Video preview"
         }
-        val previewParams = LinearLayout.LayoutParams(-1, 250)
-        previewParams.bottomMargin = 12
-        base.addView(preview, previewParams)
         val firstPhoto = editorPhotos.firstOrNull()
         if (firstPhoto != null) {
-            try { contentResolver.openInputStream(firstPhoto)?.use { preview.setImageBitmap(BitmapFactory.decodeStream(it)) } } catch (_: Exception) {}
+            try {
+                contentResolver.openInputStream(firstPhoto)?.use {
+                    preview.setImageBitmap(BitmapFactory.decodeStream(it))
+                }
+            } catch (_: Exception) {
+            }
+        }
+        previewBox.addView(
+            preview,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        val badgeText = if (editorPhotos.isEmpty()) {
+            "$editorProjectName • $editorRatio • Media चुनें"
         } else {
-            preview.setImageDrawable(null)
-            preview.contentDescription = "Media चुनने के लिए Media बटन दबाएँ"
+            "$editorProjectName • $editorRatio • ${editorPhotos.size} clips • ${newsPhotoSeconds}s"
         }
-        label(if (editorPhotos.isEmpty()) "▶ वीडियो Preview • Media से फोटो चुनें" else "▶ Preview • ${editorPhotos.size} फोटो क्लिप")
-        button("▣ Media – फोटो / वीडियो क्लिप चुनें") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        previewBox.addView(
+            TextView(this).apply {
+                text = badgeText
+                textSize = 11f
+                setTextColor(Color.rgb(220, 224, 232))
+                setBackgroundColor(Color.argb(140, 0, 0, 0))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                leftMargin = dp(8)
+                topMargin = dp(8)
             }
-            startActivityForResult(intent, editorPhotosRequest)
+        )
+        topSection.addView(previewBox, LinearLayout.LayoutParams(0, dp(220), 1f))
+
+        // Right radial/wheel dock
+        val rightDock = FrameLayout(this).apply {
+            setPadding(dp(8), 0, dp(4), 0)
         }
-        button("♫ Audio – म्यूजिक / Voiceover चुनें") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "audio/*"
+        val wheelBg = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(24, 26, 30))
+                setStroke(dp(1), Color.rgb(48, 52, 60))
             }
-            startActivityForResult(intent, editorAudioRequest)
         }
-        button("▱ Layer – टेक्स्ट जोड़ें") {
-            setup("Text Layer")
-            val input = EditText(this).apply {
-                minLines = 3
-                setText(editorText)
-                hint = "वीडियो पर दिखने वाला टेक्स्ट लिखें"
+        // Center AI button
+        wheelBg.addView(
+            TextView(this).apply {
+                text = "AI"
+                textSize = 15f
                 setTextColor(Color.WHITE)
-                setHintTextColor(Color.LTGRAY)
+                gravity = Gravity.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(88, 92, 100))
+                }
+                setOnClickListener { toast("AI tools का इंजन अलग से जोड़ना होगा।") }
+            },
+            FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
+        )
+        // Media (Top)
+        wheelBg.addView(
+            TextView(this).apply {
+                text = "Media"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    startActivityForResult(intent, editorPhotosRequest)
+                }
+            },
+            FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(8)
             }
-            base.addView(input, LinearLayout.LayoutParams(-1, -2))
-            button("टेक्स्ट सेव करें") { editorText = input.text.toString(); videoEditor() }
-            button("रद्द करें") { videoEditor() }
+        )
+        // REC (Bottom)
+        wheelBg.addView(
+            TextView(this).apply {
+                text = "REC"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    toast("रिकॉर्डिंग सुविधा अगले चरण में जोड़ी जाएगी। अभी Audio से रिकॉर्ड की हुई फाइल चुन सकते हैं।")
+                }
+            },
+            FrameLayout.LayoutParams(dp(56), dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(8)
+            }
+        )
+        // Layer (Left)
+        wheelBg.addView(
+            TextView(this).apply {
+                text = "Layer"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    setup("Text Layer")
+                    val input = EditText(this@MainActivity).apply {
+                        minLines = 3
+                        setText(editorText)
+                        hint = "वीडियो पर दिखने वाला टेक्स्ट लिखें"
+                        setTextColor(Color.WHITE)
+                        setHintTextColor(Color.LTGRAY)
+                    }
+                    base.addView(input, LinearLayout.LayoutParams(-1, -2))
+                    button("टेक्स्ट सेव करें") { editorText = input.text.toString(); videoEditor() }
+                    button("रद्द करें") { videoEditor() }
+                }
+            },
+            FrameLayout.LayoutParams(dp(52), dp(36), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                leftMargin = dp(4)
+            }
+        )
+        // Audio (Right)
+        wheelBg.addView(
+            TextView(this).apply {
+                text = "Audio"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                    }
+                    startActivityForResult(intent, editorAudioRequest)
+                }
+            },
+            FrameLayout.LayoutParams(dp(52), dp(36), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                rightMargin = dp(4)
+            }
+        )
+        rightDock.addView(
+            wheelBg,
+            FrameLayout.LayoutParams(dp(166), dp(166), Gravity.CENTER)
+        )
+        // Export (Top-Right)
+        rightDock.addView(
+            TextView(this).apply {
+                text = "↑"
+                textSize = 18f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(58, 60, 66))
+                }
+                setOnClickListener { exportEditorVideo() }
+            },
+            FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.END)
+        )
+        // Store (Bottom-Left)
+        rightDock.addView(
+            TextView(this).apply {
+                text = "⌂"
+                textSize = 16f
+                setTextColor(Color.rgb(185, 190, 200))
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(36, 38, 44))
+                }
+                setOnClickListener { home() }
+            },
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.START)
+        )
+        // Play (Bottom-Right)
+        rightDock.addView(
+            TextView(this).apply {
+                text = "▶"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(58, 60, 66))
+                }
+                setOnClickListener {
+                    editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें या Export MP4 दबाएँ")
+                }
+            },
+            FrameLayout.LayoutParams(dp(38), dp(38), Gravity.BOTTOM or Gravity.END)
+        )
+        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(190), dp(220)))
+
+        root.addView(topSection, LinearLayout.LayoutParams(-1, dp(224)))
+
+        // Bottom timeline area with red playhead
+        val timelineContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(18, 19, 23))
         }
-        button("● REC – रिकॉर्डिंग") { toast("रिकॉर्डिंग सुविधा अगले चरण में जोड़ी जाएगी। अभी Audio से रिकॉर्ड की हुई फाइल चुन सकते हैं।") }
-        button("✦ AI Tools") { toast("AI tools का इंजन अलग से जोड़ना होगा।") }
-        label("TIMELINE  •  ${editorPhotos.size} क्लिप")
-        if (editorPhotos.isEmpty()) label("अभी कोई क्लिप नहीं • Media दबाकर फोटो जोड़ें")
-        editorPhotos.forEachIndexed { index, uri ->
-            label("🖼 ${index + 1}. ${queryDisplayName(uri) ?: "Photo clip"}  •  $newsPhotoSeconds sec")
-            button("क्लिप ${index + 1} हटाएँ") { editorPhotos.removeAt(index); videoEditor() }
+
+        val timelineScroll = ScrollView(this).apply {
+            setPadding(dp(56), dp(28), dp(16), dp(12))
         }
-        label("♫ Audio Track: ${editorAudioName ?: "अभी audio नहीं चुना"}")
-        label("T Text Track: ${if (editorText.isBlank()) "अभी text नहीं" else editorText.take(70)}")
-        label("हर फोटो की अवधि")
-        listOf(3, 4, 5, 6, 8).forEach { sec ->
-            button(if (newsPhotoSeconds == sec) "✓ $sec सेकंड" else "$sec सेकंड") { newsPhotoSeconds = sec; videoEditor() }
+        val tracks = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        button("▶ Audio सुनें") { editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें") }
-        button("Export MP4") { exportEditorVideo() }
-        button("Project साफ करें") { editorPhotos.clear(); editorAudioUri = null; editorAudioName = null; editorText = ""; videoEditor() }
-        button("वापस") { projectCreate() }
+
+        // Video clips track
+        val clipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        if (editorPhotos.isEmpty()) {
+            clipRow.addView(TextView(this).apply {
+                text = "Media से फोटो क्लिप जोड़ें"
+                textSize = 13f
+                setTextColor(Color.rgb(140, 145, 155))
+            })
+        } else {
+            editorPhotos.forEachIndexed { index, uri ->
+                val name = queryDisplayName(uri) ?: "Clip ${index + 1}"
+                clipRow.addView(TextView(this).apply {
+                    text = "🖼 ${index + 1}. ${name.take(14)} (${newsPhotoSeconds}s)  ✕"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.rgb(42, 46, 56))
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setOnClickListener {
+                        editorPhotos.removeAt(index)
+                        videoEditor()
+                    }
+                }, LinearLayout.LayoutParams(-2, -2).apply {
+                    rightMargin = dp(8)
+                })
+            }
+        }
+        tracks.addView(clipRow)
+
+        // Audio track
+        tracks.addView(TextView(this).apply {
+            text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
+            textSize = 12f
+            setTextColor(Color.rgb(175, 210, 255))
+            setBackgroundColor(Color.rgb(28, 38, 52))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { exportEditorVideo() }
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(6)
+        })
+
+        // Text layer track
+        tracks.addView(TextView(this).apply {
+            text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(60)}  •  Clear"
+            textSize = 12f
+            setTextColor(Color.rgb(230, 220, 180))
+            setBackgroundColor(Color.rgb(48, 42, 28))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                editorPhotos.clear()
+                editorAudioUri = null
+                editorAudioName = null
+                editorText = ""
+                videoEditor()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(6)
+        })
+
+        timelineScroll.addView(tracks)
+        timelineContainer.addView(
+            timelineScroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // Left timeline controls
+        val leftTrackControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.rgb(14, 15, 18))
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        leftTrackControls.addView(TextView(this).apply {
+            text = "⇅"
+            textSize = 16f
+            setTextColor(Color.GRAY)
+            setPadding(0, dp(8), 0, dp(8))
+        })
+        leftTrackControls.addView(TextView(this).apply {
+            text = "⏮"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener { toast("Start of timeline") }
+        })
+        leftTrackControls.addView(TextView(this).apply {
+            text = "⏭"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener { exportEditorVideo() }
+        })
+        timelineContainer.addView(
+            leftTrackControls,
+            FrameLayout.LayoutParams(dp(46), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
+        )
+
+        // Red playhead line
+        timelineContainer.addView(
+            View(this).apply { setBackgroundColor(Color.rgb(255, 58, 66)) },
+            FrameLayout.LayoutParams(dp(2), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL)
+        )
+
+        // Top timecode pill
+        val totalSec = editorPhotos.size * newsPhotoSeconds
+        timelineContainer.addView(
+            TextView(this).apply {
+                text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat()
+                    setColor(Color.rgb(220, 48, 56))
+                }
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = dp(4)
+            }
+        )
+
+        // Bottom-right duration label
+        timelineContainer.addView(
+            TextView(this).apply {
+                text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, dp(10), dp(6))
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END
+            )
+        )
+
+        root.addView(timelineContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
     }
 
     private fun exportEditorVideo() {
