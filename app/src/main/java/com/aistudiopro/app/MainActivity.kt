@@ -70,6 +70,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var editorAudioName: String? = null
     private var editorProjectName: String = "Untitled video"
     private var editorRatio: String = "9:16"
+    private var projectAdvancedExpanded: Boolean = false
+    private var projectImportPending: Boolean = false
     private var editorText: String = ""
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
@@ -164,33 +166,139 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun projectCreate() {
         setup("Create Project")
-        label("अपने वीडियो प्रोजेक्ट का नाम लिखें")
-        val nameInput = EditText(this).apply {
-            setSingleLine(true)
-            setText(editorProjectName)
-            hint = "Project name"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-            setPadding(16, 14, 16, 14)
-            setBackgroundColor(Color.rgb(41, 43, 56))
+
+        // Header actions
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        base.addView(nameInput, LinearLayout.LayoutParams(-1, -2))
-        label("Aspect ratio चुनें")
-        listOf("16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "2.35:1").forEach { ratio ->
-            button(if (editorRatio == ratio) "✓ $ratio" else ratio) {
-                editorRatio = ratio
-                projectCreate()
+        val closeButton = Button(this).apply {
+            text = "✕"
+            textSize = 22f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { home() }
+        }
+        header.addView(closeButton, LinearLayout.LayoutParams(0, 52, 1f))
+        val importButton = Button(this).apply {
+            text = "⇩  Import"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(38, 38, 38))
+            setOnClickListener {
+                projectImportPending = true
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                startActivityForResult(intent, editorPhotosRequest)
             }
         }
-        button("Create Project") {
-            editorProjectName = nameInput.text.toString().trim().ifEmpty { "Untitled video" }
-            editorPhotos.clear()
-            editorAudioUri = null
-            editorAudioName = null
-            editorText = ""
-            videoEditor()
+        header.addView(importButton, LinearLayout.LayoutParams(-2, 52))
+        base.addView(header)
+
+        val topSpace = TextView(this).apply { text = "" }
+        base.addView(topSpace, LinearLayout.LayoutParams(1, 34))
+
+        label("Project name")
+        val nameInput = EditText(this).apply {
+            setSingleLine(true)
+            setText(editorProjectName.takeUnless { it == "Untitled video" } ?: "")
+            hint = "Enter project name"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(16, 14, 16, 14)
+            setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(95, 95, 95)))
         }
-        button("वापस") { home() }
+        base.addView(nameInput, LinearLayout.LayoutParams(-1, 58))
+
+        val gap = TextView(this).apply { text = "" }
+        base.addView(gap, LinearLayout.LayoutParams(1, 42))
+        label("Aspect ratio")
+
+        val ratios = listOf("16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "2.35:1")
+        val ratioIcons = mapOf("16:9" to "▶", "9:16" to "♪", "1:1" to "◎", "4:3" to "▭", "3:4" to "▯", "4:5" to "▯", "2.35:1" to "▬")
+        val ratioRows = listOf(ratios.take(4), ratios.drop(4))
+        ratioRows.forEach { rowRatios ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            rowRatios.forEach { ratio ->
+                val selected = editorRatio == ratio
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(4, 10, 4, 10)
+                    setOnClickListener { editorRatio = ratio; projectCreate() }
+                }
+                val iconView = TextView(this).apply {
+                    text = ratioIcons[ratio] ?: "□"
+                    textSize = 30f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.rgb(255, 65, 72) else Color.WHITE)
+                    if (selected) setBackgroundColor(Color.rgb(48, 25, 27))
+                    setPadding(14, 10, 14, 10)
+                }
+                item.addView(iconView, LinearLayout.LayoutParams(72, 72))
+                item.addView(TextView(this).apply {
+                    text = ratio
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.rgb(255, 75, 82) else Color.LTGRAY)
+                    setPadding(0, 4, 0, 0)
+                })
+                row.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            base.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        val advancedButton = Button(this).apply {
+            text = if (projectAdvancedExpanded) "Advanced  ⌃" else "Advanced  ﹀"
+            textSize = 16f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(Color.LTGRAY)
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { projectAdvancedExpanded = !projectAdvancedExpanded; projectCreate() }
+        }
+        val advancedParams = LinearLayout.LayoutParams(-1, 56).apply { topMargin = 24 }
+        base.addView(advancedButton, advancedParams)
+        if (projectAdvancedExpanded) {
+            label("Resolution: ${if (editorRatio == "16:9") "1280 × 720" else if (editorRatio == "1:1") "720 × 720" else "720 × 1280"}")
+            label("Frame rate: 30 FPS (default)")
+            label("ये सेटिंग्स मौजूदा MP4 export प्रक्रिया के अनुसार लागू होंगी।")
+        }
+
+        val spacer = TextView(this).apply { text = "" }
+        base.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+        val createButton = Button(this).apply {
+            text = "Create"
+            textSize = 20f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(255, 62, 68)))
+            setOnClickListener {
+                editorProjectName = nameInput.text.toString().trim().ifEmpty { "Untitled video" }
+                if (!projectImportPending) editorPhotos.clear()
+                editorAudioUri = null
+                editorAudioName = null
+                editorText = ""
+                projectImportPending = false
+                videoEditor()
+            }
+        }
+        val createParams = LinearLayout.LayoutParams(-1, 64).apply {
+            leftMargin = 24
+            rightMargin = 24
+            topMargin = 14
+            bottomMargin = 18
+        }
+        base.addView(createButton, createParams)
     }
 
     private fun videoEditor() {
@@ -940,7 +1048,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { editorPhotos.add(it) } }
             if (editorPhotos.isEmpty()) data?.data?.let { editorPhotos.add(it) }
             toast("${editorPhotos.size} फोटो क्लिप जोड़ी गईं")
-            videoEditor()
+            if (projectImportPending) projectCreate() else videoEditor()
+        } else if (requestCode == editorPhotosRequest && projectImportPending) {
+            projectImportPending = false
+            projectCreate()
         } else if (requestCode == editorAudioRequest && resultCode == RESULT_OK) {
             data?.data?.let { editorAudioUri = it; editorAudioName = queryDisplayName(it) ?: "Audio selected" }
             videoEditor()
