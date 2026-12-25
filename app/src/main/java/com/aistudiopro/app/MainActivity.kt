@@ -660,7 +660,137 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(11, 12, 14))
-            setPadding(dp(8), dp(14), dp(14), dp(10))
+            setPadding(dp(8), dp(14), dp(22), dp(10))
+        }
+
+        fun openInAppMediaPicker() {
+            val items = mutableListOf<Pair<String, Uri>>()
+            val collections = listOf(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            )
+            collections.forEach { collection ->
+                try {
+                    contentResolver.query(
+                        collection,
+                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        var count = 0
+                        while (cursor.moveToNext() && count < 18) {
+                            val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
+                            if (id >= 0) {
+                                val uri = Uri.withAppendedPath(collection, id.toString())
+                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Media" else "Media"
+                                items.add(name to uri)
+                                count++
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            val dialogView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.rgb(18, 20, 25))
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            dialogView.addView(TextView(this).apply {
+                text = "Media Browser  •  All / Recent"
+                textSize = 17f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+
+            val scroll = ScrollView(this)
+            val list = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+            }
+
+            var activeDialog: AlertDialog? = null
+
+            if (items.isEmpty()) {
+                list.addView(TextView(this).apply {
+                    text = "Phone gallery mein direct media nahi mila. Neeche se Files open karein."
+                    textSize = 13f
+                    setTextColor(Color.rgb(180, 186, 196))
+                    setPadding(0, dp(8), 0, dp(12))
+                })
+            } else {
+                items.forEach { (name, uri) ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundColor(Color.rgb(28, 31, 38))
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        setOnClickListener {
+                            editorPhotos.add(uri)
+                            toast("Added: $name")
+                            activeDialog?.dismiss()
+                            videoEditor()
+                        }
+                    }
+                    val thumb = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setBackgroundColor(Color.BLACK)
+                        try {
+                            contentResolver.openInputStream(uri)?.use {
+                                setImageBitmap(BitmapFactory.decodeStream(it))
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    row.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(42)))
+                    row.addView(TextView(this).apply {
+                        text = name
+                        textSize = 13f
+                        setSingleLine(true)
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        setPadding(dp(12), 0, 0, 0)
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                        bottomMargin = dp(8)
+                    })
+                }
+            }
+            scroll.addView(list)
+            dialogView.addView(scroll, LinearLayout.LayoutParams(-1, dp(260)))
+
+            val actionsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            actionsRow.addView(Button(this).apply {
+                text = "More from Files"
+                isAllCaps = false
+                setOnClickListener {
+                    activeDialog?.dismiss()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    startActivityForResult(intent, editorPhotosRequest)
+                }
+            })
+            actionsRow.addView(Button(this).apply {
+                text = "Close"
+                isAllCaps = false
+                setOnClickListener { activeDialog?.dismiss() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            dialogView.addView(actionsRow)
+
+            activeDialog = AlertDialog.Builder(this)
+                .setView(dialogView)
+                .create()
+            activeDialog.show()
         }
 
         // Top section: Left rail + Preview + Right wheel
@@ -706,7 +836,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         topSection.addView(leftRail, LinearLayout.LayoutParams(dp(42), -2))
 
-        // Center preview canvas (aspect ratio aware inside safe height)
+        // Center preview canvas
         val previewHeight = if (editorRatio == "16:9" || editorRatio == "2.35:1") dp(176) else dp(206)
         val previewBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -755,9 +885,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
         topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
-        // Right radial/wheel dock (safe right margin so icons never clip)
+        // Right radial/wheel dock
         val rightDock = FrameLayout(this).apply {
-            setPadding(dp(8), 0, dp(2), 0)
+            setPadding(dp(8), dp(4), dp(10), dp(4))
         }
         val wheelBg = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -787,14 +917,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                setOnClickListener {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                    startActivityForResult(intent, editorPhotosRequest)
-                }
+                setOnClickListener { openInAppMediaPicker() }
             },
             FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(8)
@@ -858,7 +981,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
         rightDock.addView(
             wheelBg,
-            FrameLayout.LayoutParams(dp(156), dp(156), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(152), dp(152), Gravity.CENTER)
         )
         rightDock.addView(
             TextView(this).apply {
@@ -904,11 +1027,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             },
             FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END)
         )
-        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(186), dp(212)))
+        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(194), dp(212)))
 
         root.addView(topSection, LinearLayout.LayoutParams(-1, dp(214)))
 
-        // Bottom timeline area with red playhead and safe bottom clearance
+        // Bottom timeline area
         val timelineContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(18, 19, 23))
         }
@@ -920,7 +1043,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Video clips track (horizontally scrollable)
         val clipScroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
@@ -956,7 +1078,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         clipScroll.addView(clipRow)
         tracks.addView(clipScroll)
 
-        // Audio track
         tracks.addView(TextView(this).apply {
             text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
             textSize = 12f
@@ -970,7 +1091,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             topMargin = dp(6)
         })
 
-        // Text layer track
         tracks.addView(TextView(this).apply {
             text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(60)}  •  Clear"
             textSize = 12f
@@ -999,7 +1119,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             )
         )
 
-        // Left timeline controls
         val leftTrackControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1031,13 +1150,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             FrameLayout.LayoutParams(dp(44), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
         )
 
-        // Red playhead line
         timelineContainer.addView(
             View(this).apply { setBackgroundColor(Color.rgb(255, 58, 66)) },
             FrameLayout.LayoutParams(dp(2), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL)
         )
 
-        // Top timecode pill
         val totalSec = editorPhotos.size * newsPhotoSeconds
         timelineContainer.addView(
             TextView(this).apply {
@@ -1060,7 +1177,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Bottom-right duration label
         timelineContainer.addView(
             TextView(this).apply {
                 text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
