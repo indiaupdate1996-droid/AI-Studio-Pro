@@ -35,6 +35,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private val pickImageRequest = 41
     private val pickVoiceRequest = 42
+    private val talkingPhotoImageRequest = 43
+    private val talkingPhotoAudioRequest = 44
+    private var talkingPhotoImageUri: Uri? = null
+    private var talkingPhotoAudioUri: Uri? = null
+    private var talkingPhotoImageName: String? = null
+    private var talkingPhotoAudioName: String? = null
     private var selectedVoiceUri: Uri? = null
     private var selectedVoiceName: String? = null
     private var voiceFileLabel: TextView? = null
@@ -112,12 +118,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         button("🔊 Text to Voice") { textToVoice() }
         button("🖼 Image to GIF") { pickImage() }
 
-        button("🎭 Realistic Talking Photo") {
-            setup("Realistic Talking Photo")
-            label("यह फीचर अभी तैयार नहीं है। असली talking photo के लिए चेहरे की lip-sync animation वाला AI मॉडल या ऑनलाइन सेवा जोड़नी होगी।")
-            label("अभी इस बटन से कोई नकली वीडियो नहीं बनाया जाएगा।")
-            button("वापस") { home() }
-        }
+        button("🎭 Realistic Talking Photo") { talkingPhoto() }
 
         button("🎬 Cinematic Image Video") {
             setup("Cinematic Image Video")
@@ -172,6 +173,51 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             type = "audio/*"
         }
         startActivityForResult(intent, pickVoiceRequest)
+    }
+
+    private fun talkingPhoto() {
+        setup("Realistic Talking Photo")
+        label("फोटो और आवाज़ चुनें। असली lip-sync बनाने के लिए AI engine अभी जोड़ना बाकी है।")
+
+        label(talkingPhotoImageName?.let { "फोटो: $it" } ?: "अभी फोटो नहीं चुनी गई")
+        button("🖼 Gallery से Photo चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            startActivityForResult(intent, talkingPhotoImageRequest)
+        }
+
+        label(talkingPhotoAudioName?.let { "Audio: $it" } ?: "अभी audio नहीं चुना गया")
+        button("🎵 Gallery / Files से Audio चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+            }
+            startActivityForResult(intent, talkingPhotoAudioRequest)
+        }
+
+        button("चुनी हुई Photo और Audio हटाएँ") {
+            talkingPhotoImageUri = null
+            talkingPhotoAudioUri = null
+            talkingPhotoImageName = null
+            talkingPhotoAudioName = null
+            talkingPhoto()
+        }
+
+        button("Talking Photo बनाएँ") {
+            if (talkingPhotoImageUri == null) {
+                toast("पहले फोटो चुनें")
+            } else if (talkingPhotoAudioUri == null) {
+                toast("पहले audio चुनें")
+            } else {
+                toast("Photo और audio चुन लिए गए हैं। असली lip-sync AI engine अभी integrate करना बाकी है।")
+            }
+        }
+
+        label("Supported audio: MP3, WAV, M4A और फोन द्वारा समर्थित अन्य formats।")
+        label("नोट: अभी यह स्क्रीन फोटो और audio चुनती है। यह अभी बोलते चेहरे का MP4 नहीं बनाती।")
+        button("वापस") { home() }
     }
 
     private fun textToVoice() {
@@ -279,6 +325,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 selectedVoiceName = name
                 voiceFileLabel?.text = "चुनी गई फाइल: $name"
                 toast("Audio चुन लिया गया")
+            }
+        } else if (requestCode == talkingPhotoImageRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                talkingPhotoImageUri = uri
+                talkingPhotoImageName = queryDisplayName(uri) ?: "Photo selected"
+                talkingPhoto()
+            }
+        } else if (requestCode == talkingPhotoAudioRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                talkingPhotoAudioUri = uri
+                talkingPhotoAudioName = queryDisplayName(uri) ?: "Audio selected"
+                talkingPhoto()
             }
         }
     }
