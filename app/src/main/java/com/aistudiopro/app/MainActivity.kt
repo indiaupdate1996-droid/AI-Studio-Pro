@@ -103,17 +103,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
         }
 
-        val badge = TextView(this).apply {
-            text = "K"
-            textSize = 46f
-            setTextColor(Color.rgb(255, 66, 61))
-            gravity = Gravity.CENTER
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Color.WHITE)
+        val logoResId = resources.getIdentifier("app_logo", "drawable", packageName)
+        if (logoResId != 0) {
+            val logoView = ImageView(this).apply {
+                setImageResource(logoResId)
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+                setPadding(24, 24, 24, 24)
             }
+            centerBox.addView(logoView, LinearLayout.LayoutParams(260, 260))
+        } else {
+            val fallbackBadge = TextView(this).apply {
+                text = "AI"
+                textSize = 42f
+                setTextColor(Color.rgb(255, 66, 61))
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+            }
+            centerBox.addView(fallbackBadge, LinearLayout.LayoutParams(240, 240))
         }
-        centerBox.addView(badge, LinearLayout.LayoutParams(240, 240))
 
         root.addView(
             centerBox,
@@ -138,7 +153,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         splashHandler.removeCallbacks(splashRunnable)
         splashHandler.postDelayed(splashRunnable, 1500L)
     }
-
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
         if (ttsReady) {
