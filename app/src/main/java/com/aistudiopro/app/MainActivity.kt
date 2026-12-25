@@ -660,7 +660,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(11, 12, 14))
-            setPadding(dp(8), dp(12), dp(8), dp(8))
+            setPadding(dp(8), dp(14), dp(14), dp(10))
         }
 
         // Top section: Left rail + Preview + Right wheel
@@ -673,7 +673,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val leftRail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), 0, dp(8), 0)
+            setPadding(dp(2), 0, dp(6), 0)
         }
         val leftButtons = listOf(
             "<" to { projectCreate() },
@@ -697,16 +697,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         leftButtons.forEach { (sym, action) ->
             leftRail.addView(TextView(this).apply {
                 text = sym
-                textSize = 20f
+                textSize = 19f
                 setTextColor(Color.rgb(210, 214, 222))
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setPadding(dp(4), dp(9), dp(4), dp(9))
                 setOnClickListener { action() }
             })
         }
-        topSection.addView(leftRail, LinearLayout.LayoutParams(dp(46), -2))
+        topSection.addView(leftRail, LinearLayout.LayoutParams(dp(42), -2))
 
-        // Center preview canvas
+        // Center preview canvas (aspect ratio aware inside safe height)
+        val previewHeight = if (editorRatio == "16:9" || editorRatio == "2.35:1") dp(176) else dp(206)
         val previewBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
@@ -740,7 +741,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 text = badgeText
                 textSize = 11f
                 setTextColor(Color.rgb(220, 224, 232))
-                setBackgroundColor(Color.argb(140, 0, 0, 0))
+                setBackgroundColor(Color.argb(145, 0, 0, 0))
                 setPadding(dp(8), dp(4), dp(8), dp(4))
             },
             FrameLayout.LayoutParams(
@@ -752,11 +753,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 topMargin = dp(8)
             }
         )
-        topSection.addView(previewBox, LinearLayout.LayoutParams(0, dp(220), 1f))
+        topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
-        // Right radial/wheel dock
+        // Right radial/wheel dock (safe right margin so icons never clip)
         val rightDock = FrameLayout(this).apply {
-            setPadding(dp(8), 0, dp(4), 0)
+            setPadding(dp(8), 0, dp(2), 0)
         }
         val wheelBg = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -765,7 +766,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setStroke(dp(1), Color.rgb(48, 52, 60))
             }
         }
-        // Center AI button
         wheelBg.addView(
             TextView(this).apply {
                 text = "AI"
@@ -779,9 +779,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 setOnClickListener { toast("AI tools का इंजन अलग से जोड़ना होगा।") }
             },
-            FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
         )
-        // Media (Top)
         wheelBg.addView(
             TextView(this).apply {
                 text = "Media"
@@ -801,7 +800,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 topMargin = dp(8)
             }
         )
-        // REC (Bottom)
         wheelBg.addView(
             TextView(this).apply {
                 text = "REC"
@@ -816,7 +814,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 bottomMargin = dp(8)
             }
         )
-        // Layer (Left)
         wheelBg.addView(
             TextView(this).apply {
                 text = "Layer"
@@ -841,7 +838,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 leftMargin = dp(4)
             }
         )
-        // Audio (Right)
         wheelBg.addView(
             TextView(this).apply {
                 text = "Audio"
@@ -862,13 +858,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
         rightDock.addView(
             wheelBg,
-            FrameLayout.LayoutParams(dp(166), dp(166), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(156), dp(156), Gravity.CENTER)
         )
-        // Export (Top-Right)
         rightDock.addView(
             TextView(this).apply {
                 text = "↑"
-                textSize = 18f
+                textSize = 17f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 background = android.graphics.drawable.GradientDrawable().apply {
@@ -877,13 +872,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 setOnClickListener { exportEditorVideo() }
             },
-            FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.END)
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END)
         )
-        // Store (Bottom-Left)
         rightDock.addView(
             TextView(this).apply {
                 text = "⌂"
-                textSize = 16f
+                textSize = 15f
                 setTextColor(Color.rgb(185, 190, 200))
                 gravity = Gravity.CENTER
                 background = android.graphics.drawable.GradientDrawable().apply {
@@ -892,13 +886,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 setOnClickListener { home() }
             },
-            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.START)
+            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.START)
         )
-        // Play (Bottom-Right)
         rightDock.addView(
             TextView(this).apply {
                 text = "▶"
-                textSize = 16f
+                textSize = 15f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 background = android.graphics.drawable.GradientDrawable().apply {
@@ -909,29 +902,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें या Export MP4 दबाएँ")
                 }
             },
-            FrameLayout.LayoutParams(dp(38), dp(38), Gravity.BOTTOM or Gravity.END)
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END)
         )
-        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(190), dp(220)))
+        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(186), dp(212)))
 
-        root.addView(topSection, LinearLayout.LayoutParams(-1, dp(224)))
+        root.addView(topSection, LinearLayout.LayoutParams(-1, dp(214)))
 
-        // Bottom timeline area with red playhead
+        // Bottom timeline area with red playhead and safe bottom clearance
         val timelineContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(18, 19, 23))
         }
 
         val timelineScroll = ScrollView(this).apply {
-            setPadding(dp(56), dp(28), dp(16), dp(12))
+            setPadding(dp(54), dp(32), dp(14), dp(28))
         }
         val tracks = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Video clips track
+        // Video clips track (horizontally scrollable)
+        val clipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
         val clipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(0, dp(4), 0, dp(4))
         }
         if (editorPhotos.isEmpty()) {
             clipRow.addView(TextView(this).apply {
@@ -957,12 +953,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 })
             }
         }
-        tracks.addView(clipRow)
+        clipScroll.addView(clipRow)
+        tracks.addView(clipScroll)
 
         // Audio track
         tracks.addView(TextView(this).apply {
             text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
             textSize = 12f
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(Color.rgb(175, 210, 255))
             setBackgroundColor(Color.rgb(28, 38, 52))
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -975,6 +974,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tracks.addView(TextView(this).apply {
             text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(60)}  •  Clear"
             textSize = 12f
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(Color.rgb(230, 220, 180))
             setBackgroundColor(Color.rgb(48, 42, 28))
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -1009,25 +1010,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "⇅"
             textSize = 16f
             setTextColor(Color.GRAY)
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(6))
         })
         leftTrackControls.addView(TextView(this).apply {
             text = "⏮"
             textSize = 16f
             setTextColor(Color.LTGRAY)
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(6))
             setOnClickListener { toast("Start of timeline") }
         })
         leftTrackControls.addView(TextView(this).apply {
             text = "⏭"
             textSize = 16f
             setTextColor(Color.LTGRAY)
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(6))
             setOnClickListener { exportEditorVideo() }
         })
         timelineContainer.addView(
             leftTrackControls,
-            FrameLayout.LayoutParams(dp(46), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
+            FrameLayout.LayoutParams(dp(44), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
         )
 
         // Red playhead line
@@ -1065,7 +1066,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
                 textSize = 11f
                 setTextColor(Color.WHITE)
-                setPadding(0, 0, dp(10), dp(6))
+                setBackgroundColor(Color.argb(190, 18, 19, 23))
+                setPadding(dp(6), dp(2), dp(12), dp(6))
             },
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
