@@ -1,5 +1,4 @@
 
-
 package com.aistudiopro.app
 
 import android.app.Activity
@@ -7,6 +6,7 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -106,6 +106,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var editorPlaybackVideoView: VideoView? = null
     private var editorPlaybackImageView: ImageView? = null
     private var editorPlaybackButton: TextView? = null
+    private var editorPlaybackClockView: TextView? = null
+    private val editorTimelineClipViews = mutableListOf<View>()
+    private val editorClipDurationsMs = mutableListOf<Long>()
+    private var editorPlaybackElapsedBeforeMs: Long = 0L
+    private var editorPlaybackItemStartedAtMs: Long = 0L
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
 
@@ -891,7 +896,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun videoEditor() {
         splashHandler.removeCallbacks(splashRunnable)
+        stopEditorPlayback()
         currentScreen = "Video Editor"
+        editorTimelineClipViews.clear()
+        editorPlaybackClockView = null
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1756,24 +1764,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         clipToOutline = true
                         setOnClickListener {
-                            val choices = arrayOf("एक स्थान आगे करें", "एक स्थान पीछे करें", "क्लिप हटाएँ", "रद्द करें")
+                            val choices = arrayOf("इस क्लिप का Preview देखें", "एक स्थान आगे करें", "एक स्थान पीछे करें", "क्लिप हटाएँ", "रद्द करें")
                             AlertDialog.Builder(this@MainActivity)
                                 .setTitle("Clip ${index + 1}")
                                 .setItems(choices) { dialog, which ->
                                     when (which) {
-                                        0 -> if (index < editorPhotos.lastIndex) {
+                                        0 -> {
+                                            editorIsPlaying = false
+                                            editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+                                            editorPlaybackRunnable = null
+                                            editorPlaybackIndex = index
+                                            previewEditorItem(index)
+                                            editorTimelineClipViews.forEachIndexed { i, itemView ->
+                                                (itemView.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(if (i == index) 2 else 1), if (i == index) Color.rgb(255, 75, 82) else Color.rgb(85, 96, 112))
+                                            }
+                                        }
+                                        1 -> if (index < editorPhotos.lastIndex) {
                                             val item = editorPhotos.removeAt(index)
                                             editorPhotos.add(index + 1, item)
                                             editorLastUpdated = "Just now"
                                             videoEditor()
                                         } else toast("यह आखिरी क्लिप है")
-                                        1 -> if (index > 0) {
+                                        2 -> if (index > 0) {
                                             val item = editorPhotos.removeAt(index)
                                             editorPhotos.add(index - 1, item)
                                             editorLastUpdated = "Just now"
                                             videoEditor()
                                         } else toast("यह पहली क्लिप है")
-                                        2 -> {
+                                        3 -> {
                                             editorPhotos.removeAt(index)
                                             editorLastUpdated = "Just now"
                                             videoEditor()
@@ -1806,6 +1824,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             }
                         } catch (_: Exception) {}
                     }
+                    editorTimelineClipViews.add(clipFrame)
                     clipFrame.addView(thumb, FrameLayout.LayoutParams(-1, -1))
                     clipFrame.addView(TextView(this).apply {
                         text = if (contentResolver.getType(uri).orEmpty().startsWith("video/")) "▶" else "PHOTO"
@@ -1903,8 +1922,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
 
         val totalSec = editorPhotos.size * newsPhotoSeconds
-        timelineContainer.addView(TextView(this).apply {
-            text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
+        val playbackClock = TextView(this).apply {
+            text = String.format(Locale.US, "00:00.000 / %02d:%02d.000", totalSec / 60, totalSec % 60)
             textSize = 11f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -1913,7 +1932,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setColor(Color.rgb(220, 48, 56))
             }
             setPadding(dp(10), dp(2), dp(10), dp(2))
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
+        }
+        editorPlaybackClockView = playbackClock
+        timelineContainer.addView(playbackClock, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
 
         timelineContainer.addView(TextView(this).apply {
             text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
@@ -1940,6 +1961,65 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } catch (_: Exception) { null }
     }
 
+    private fun previewEditorItem(index: Int) {
+        val imageView = editorPlaybackImageView ?: return
+        val videoView = editorPlaybackVideoView ?: return
+        val button = editorPlaybackButton
+        val uri = editorPhotos.getOrNull(index) ?: return
+        val mime = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+        try { videoView.stopPlayback() } catch (_: Exception) {}
+        if (mime.startsWith("video/")) {
+            imageView.visibility = View.GONE
+            videoView.visibility = View.VISIBLE
+            videoView.setOnPreparedListener { player ->
+                player.isLooping = false
+                try { videoView.seekTo(1) } catch (_: Exception) {}
+                videoView.pause()
+            }
+            videoView.setVideoURI(uri)
+        } else {
+            videoView.visibility = View.GONE
+            imageView.visibility = View.VISIBLE
+            decodeEditorPreview(uri)?.let { imageView.setImageBitmap(it) }
+        }
+        button?.text = "▶"
+        editorPlaybackClockView?.text = "Clip ${index + 1} Preview"
+    }
+
+    private fun formatEditorTime(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val minutes = safe / 60000L
+        val seconds = (safe % 60000L) / 1000L
+        val millis = safe % 1000L
+        return String.format(Locale.US, "%02d:%02d.%03d", minutes, seconds, millis)
+    }
+
+    private fun editorClipDuration(uri: Uri): Long {
+        val mime = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+        if (!mime.startsWith("video/")) return newsPhotoSeconds.coerceAtLeast(1) * 1000L
+        var retriever: android.media.MediaMetadataRetriever? = null
+        return try {
+            retriever = android.media.MediaMetadataRetriever()
+            retriever.setDataSource(this, uri)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(1L) ?: 1000L
+        } catch (_: Exception) {
+            1000L
+        } finally {
+            try { retriever?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun updateEditorPlaybackUi(index: Int, itemPositionMs: Long) {
+        val before = editorClipDurationsMs.take(index.coerceAtLeast(0)).sum()
+        val total = editorClipDurationsMs.sum()
+        val current = (before + itemPositionMs).coerceIn(0L, total.coerceAtLeast(0L))
+        editorPlaybackClockView?.text = "${formatEditorTime(current)} / ${formatEditorTime(total)}"
+        editorTimelineClipViews.forEachIndexed { i, view ->
+            val strokeColor = if (i == index) Color.rgb(255, 75, 82) else Color.rgb(85, 96, 112)
+            (view.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(if (i == index) 2 else 1), strokeColor)
+        }
+    }
+
     private fun toggleEditorPlayback(imageView: ImageView, videoView: VideoView, button: TextView) {
         if (editorPhotos.isEmpty()) {
             toast("पहले Media से फोटो या वीडियो जोड़ें")
@@ -1948,17 +2028,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (editorIsPlaying) {
             editorIsPlaying = false
             editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+            editorPlaybackRunnable = null
             try { if (videoView.isPlaying) videoView.pause() } catch (_: Exception) {}
             button.text = "▶"
             return
         }
+        if (editorPlaybackIndex >= editorPhotos.size) editorPlaybackIndex = 0
+        if (editorClipDurationsMs.size != editorPhotos.size) {
+            editorClipDurationsMs.clear()
+            editorPhotos.forEach { editorClipDurationsMs.add(editorClipDuration(it)) }
+        }
         editorIsPlaying = true
         button.text = "Ⅱ"
-        if (editorPlaybackIndex >= editorPhotos.size) editorPlaybackIndex = 0
         val currentUri = editorPhotos.getOrNull(editorPlaybackIndex)
         val currentMime = try { currentUri?.let { contentResolver.getType(it) }.orEmpty() } catch (_: Exception) { "" }
         if (currentMime.startsWith("video/") && videoView.visibility == View.VISIBLE) {
-            try { videoView.start() } catch (_: Exception) {
+            try { videoView.start(); startEditorPlaybackTicker(imageView, videoView, button) } catch (_: Exception) {
                 playEditorItem(editorPlaybackIndex, imageView, videoView, button)
             }
         } else {
@@ -1966,27 +2051,60 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun startEditorPlaybackTicker(imageView: ImageView, videoView: VideoView, button: TextView) {
+        editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        val itemIndex = editorPlaybackIndex
+        val ticker = object : Runnable {
+            override fun run() {
+                if (!editorIsPlaying || itemIndex != editorPlaybackIndex) return
+                val itemPosition = try {
+                    if (videoView.visibility == View.VISIBLE) videoView.currentPosition.toLong()
+                    else (SystemClock.elapsedRealtime() - editorPlaybackItemStartedAtMs).coerceAtLeast(0L)
+                } catch (_: Exception) { 0L }
+                updateEditorPlaybackUi(itemIndex, itemPosition)
+                if (videoView.visibility != View.VISIBLE && itemPosition >= newsPhotoSeconds.coerceAtLeast(1) * 1000L) {
+                    playEditorItem(itemIndex + 1, imageView, videoView, button)
+                    return
+                }
+                editorPlaybackHandler.postDelayed(this, 100L)
+            }
+        }
+        editorPlaybackRunnable = ticker
+        editorPlaybackHandler.post(ticker)
+    }
+
     private fun playEditorItem(index: Int, imageView: ImageView, videoView: VideoView, button: TextView) {
         if (!editorIsPlaying) return
+        editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        editorPlaybackRunnable = null
         if (index >= editorPhotos.size) {
             editorIsPlaying = false
             editorPlaybackIndex = 0
             button.text = "▶"
+            try { videoView.stopPlayback() } catch (_: Exception) {}
             videoView.visibility = View.GONE
             imageView.visibility = View.VISIBLE
+            editorPlaybackClockView?.text = "${formatEditorTime(editorClipDurationsMs.sum())} / ${formatEditorTime(editorClipDurationsMs.sum())}"
+            editorTimelineClipViews.forEach { view ->
+                (view.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(1), Color.rgb(85, 96, 112))
+            }
             return
         }
         editorPlaybackIndex = index
         val uri = editorPhotos[index]
         val mime = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
-        editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        editorPlaybackItemStartedAtMs = SystemClock.elapsedRealtime()
+        updateEditorPlaybackUi(index, 0L)
         if (mime.startsWith("video/")) {
             imageView.visibility = View.GONE
             videoView.visibility = View.VISIBLE
             try {
                 videoView.setOnPreparedListener { player ->
                     player.isLooping = false
-                    if (editorIsPlaying) videoView.start()
+                    if (editorIsPlaying) {
+                        videoView.start()
+                        startEditorPlaybackTicker(imageView, videoView, button)
+                    }
                 }
                 videoView.setOnCompletionListener {
                     if (editorIsPlaying) playEditorItem(index + 1, imageView, videoView, button)
@@ -2006,14 +2124,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             videoView.visibility = View.GONE
             imageView.visibility = View.VISIBLE
             val bitmap = decodeEditorPreview(uri)
-            if (bitmap != null) imageView.setImageBitmap(bitmap) else {
-                toast("फोटो Preview नहीं हो पाई")
-            }
-            val next = Runnable {
-                if (editorIsPlaying) playEditorItem(index + 1, imageView, videoView, button)
-            }
-            editorPlaybackRunnable = next
-            editorPlaybackHandler.postDelayed(next, newsPhotoSeconds.coerceAtLeast(1) * 1000L)
+            if (bitmap != null) imageView.setImageBitmap(bitmap) else toast("फोटो Preview नहीं हो पाई")
+            startEditorPlaybackTicker(imageView, videoView, button)
         }
     }
 
@@ -2026,6 +2138,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         editorPlaybackImageView = null
         editorPlaybackButton = null
         editorPlaybackIndex = 0
+        editorPlaybackItemStartedAtMs = 0L
+        editorClipDurationsMs.clear()
+        editorTimelineClipViews.forEach { view ->
+            (view.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(1), Color.rgb(85, 96, 112))
+        }
     }
 
     private fun exportEditorVideo() {
