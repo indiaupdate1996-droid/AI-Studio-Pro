@@ -25,3 +25,7 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("com.squareup:gifencoder:0.10.1")
+}
