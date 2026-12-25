@@ -663,16 +663,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(8), dp(14), dp(22), dp(10))
         }
 
-        fun openInAppMediaPicker() {
-            val items = mutableListOf<Pair<String, Uri>>()
-            val collections = listOf(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            )
-            collections.forEach { collection ->
+        fun openInAppMediaPicker(filterType: String = "All") {
+            val neededPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                arrayOf(
+                    android.Manifest.permission.READ_MEDIA_IMAGES,
+                    android.Manifest.permission.READ_MEDIA_VIDEO
+                )
+            } else {
+                arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            val missing = neededPermissions.filter {
+                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) {
+                requestPermissions(missing.toTypedArray(), 49)
+                toast("Gallery dikhane ke liye Media permission allow karein")
+            }
+
+            data class MediaEntry(val title: String, val uri: Uri, val kind: String)
+            val items = mutableListOf<MediaEntry>()
+
+            if (filterType == "All" || filterType == "Image") {
                 try {
                     contentResolver.query(
-                        collection,
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                         arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
                         null,
                         null,
@@ -681,12 +695,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
                         val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                         var count = 0
-                        while (cursor.moveToNext() && count < 18) {
+                        while (cursor.moveToNext() && count < 20) {
                             val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
                             if (id >= 0) {
-                                val uri = Uri.withAppendedPath(collection, id.toString())
-                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Media" else "Media"
-                                items.add(name to uri)
+                                val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
+                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Image" else "Image"
+                                items.add(MediaEntry(name, uri, "Image"))
+                                count++
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (filterType == "All" || filterType == "Video") {
+                try {
+                    contentResolver.query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        var count = 0
+                        while (cursor.moveToNext() && count < 20) {
+                            val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
+                            if (id >= 0) {
+                                val uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString())
+                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Video" else "Video"
+                                items.add(MediaEntry(name, uri, "Video"))
                                 count++
                             }
                         }
@@ -698,40 +738,61 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val dialogView = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Color.rgb(18, 20, 25))
-                setPadding(dp(16), dp(16), dp(16), dp(16))
+                setPadding(dp(14), dp(14), dp(14), dp(14))
             }
             dialogView.addView(TextView(this).apply {
-                text = "Media Browser  •  All / Recent"
-                textSize = 17f
+                text = "Media Browser  •  $filterType"
+                textSize = 16f
                 setTextColor(Color.WHITE)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             })
 
+            var activeDialog: AlertDialog? = null
+
+            val tabRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, dp(10))
+            }
+            listOf("All", "Image", "Video").forEach { tab ->
+                val isSelected = tab == filterType
+                tabRow.addView(TextView(this).apply {
+                    text = tab
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (isSelected) Color.WHITE else Color.rgb(175, 180, 190))
+                    setBackgroundColor(if (isSelected) Color.rgb(220, 56, 62) else Color.rgb(32, 36, 44))
+                    setPadding(dp(14), dp(6), dp(14), dp(6))
+                    setOnClickListener {
+                        activeDialog?.dismiss()
+                        openInAppMediaPicker(tab)
+                    }
+                }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+            }
+            dialogView.addView(tabRow)
+
             val scroll = ScrollView(this)
             val list = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(12), 0, dp(12))
+                setPadding(0, dp(4), 0, dp(8))
             }
-
-            var activeDialog: AlertDialog? = null
 
             if (items.isEmpty()) {
                 list.addView(TextView(this).apply {
-                    text = "Phone gallery mein direct media nahi mila. Neeche se Files open karein."
+                    text = "Gallery items nahi mile. Permission allow karein ya 'More from Files' use karein."
                     textSize = 13f
                     setTextColor(Color.rgb(180, 186, 196))
-                    setPadding(0, dp(8), 0, dp(12))
+                    setPadding(0, dp(10), 0, dp(12))
                 })
             } else {
-                items.forEach { (name, uri) ->
+                items.forEach { entry ->
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         setBackgroundColor(Color.rgb(28, 31, 38))
                         setPadding(dp(10), dp(8), dp(10), dp(8))
                         setOnClickListener {
-                            editorPhotos.add(uri)
-                            toast("Added: $name")
+                            editorPhotos.add(entry.uri)
+                            toast("Added: ${entry.title}")
                             activeDialog?.dismiss()
                             videoEditor()
                         }
@@ -739,16 +800,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val thumb = ImageView(this).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         setBackgroundColor(Color.BLACK)
-                        try {
-                            contentResolver.openInputStream(uri)?.use {
-                                setImageBitmap(BitmapFactory.decodeStream(it))
+                        if (entry.kind == "Image") {
+                            try {
+                                contentResolver.openInputStream(entry.uri)?.use {
+                                    setImageBitmap(BitmapFactory.decodeStream(it))
+                                }
+                            } catch (_: Exception) {
                             }
-                        } catch (_: Exception) {
                         }
                     }
                     row.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(42)))
                     row.addView(TextView(this).apply {
-                        text = name
+                        text = "[${entry.kind}] ${entry.title}"
                         textSize = 13f
                         setSingleLine(true)
                         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -761,11 +824,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             scroll.addView(list)
-            dialogView.addView(scroll, LinearLayout.LayoutParams(-1, dp(260)))
+            dialogView.addView(scroll, LinearLayout.LayoutParams(-1, dp(170)))
 
             val actionsRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
+                setPadding(0, dp(8), 0, 0)
             }
             actionsRow.addView(Button(this).apply {
                 text = "More from Files"
