@@ -1,15 +1,21 @@
-# AI Studio Pro Android Starter
+# AI Studio Pro 0.5.0
 
-Included:
-- Text to Voice via Android's installed TextToSpeech engine (offline availability depends on installed voice data).
-- Image to JPG conversion; output is stored in the app-specific ConvertedJPG folder.
-- Voice Clone screen placeholder only. No voice-cloning model is integrated yet.
+Android Kotlin starter with:
+- Hindi/English Text-to-Speech using the Android device's installed TTS voices.
+- Image-to-GIF maker with duration, speed and quality controls.
+- News Video Maker that exports silent MP4 slides from selected photos and headline/script overlays.
+- Talking Photo screen for selecting an image and audio; AI lip-sync generation is not integrated yet.
+- Voice Library screen with the supplied `default_news_anchor.mp3` bundled as the default News Anchor sample, plus audio preview and custom audio selection.
 
-## Build with GitHub Actions
-1. Create a new empty GitHub repository.
-2. Upload all files and folders in this ZIP to the repository root.
-3. Open Actions and run "Build AI Studio Pro APK", or push to main.
-4. Download the `AI-Studio-Pro-debug-apk` artifact from the completed workflow.
-5. Extract it to get `app-debug.apk` and install it on your Android phone.
+## Important capability notes
+- The bundled MP3 is a voice sample, not a voice-cloning model. Generating new speech in that voice requires a compatible voice-cloning engine and a secure inference service or a suitable on-device model.
+- The News Video Maker currently exports silent MP4. It does not mix narration into the video yet.
+- Cinematic image-to-video generation and Talking Photo lip-sync require external AI models/services and are not falsely represented as working features.
 
-This is starter source code and has not yet been built or tested on your phone. Genuine on-device voice cloning is a separate model integration and must be benchmarked on the target device.
+## Build APK with GitHub Actions
+1. Upload the project files to a GitHub repository.
+2. Push to `main` or run **Build AI Studio Pro APK** from Actions.
+3. Download the `AI-Studio-Pro-debug-apk` artifact from the completed workflow.
+4. Extract and install `app-debug.apk` on an Android device.
+
+The project has not been built on a physical Android device in this environment. Verify the GitHub Actions build before installing.

@@ -13,6 +13,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaPlayer
 import android.view.View
 import java.nio.ByteBuffer
 import android.net.Uri
@@ -59,6 +60,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var gifDurationSeconds: Int = 5
     private var gifSpeed: Float = 1.0f
     private var gifQuality: Int = 240
+    private var samplePlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -123,7 +125,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun home() {
         setup("AI Studio Pro")
-        label("आपका Offline Creation Studio")
+        label("आपका Creation Studio • Version 0.5.0")
+        label("News Anchor Voice Library में आपकी चुनी हुई डिफॉल्ट रिकॉर्डिंग शामिल है।")
 
         button("🎙 Voice Clone") { voiceClone() }
         button("🔊 Text to Voice") { textToVoice() }
@@ -140,7 +143,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             button("वापस") { home() }
         }
 
-        label("AI Studio Pro • Version 0.4.0")
+        label("AI Studio Pro • Version 0.5.0")
     }
 
     private fun newsVideoMaker() {
@@ -496,6 +499,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             voiceClone()
         }
         label("चुना गया मोड: $cloneMode")
+        label("⭐ Default News Anchor Voice: आपकी भेजी हुई रिकॉर्डिंग")
+        button("⭐ मेरी Default News Anchor Voice चुनें") { useBundledNewsVoice() }
+        button("▶ Default Voice Sample सुनें") { playBundledNewsVoice() }
 
         voiceFileLabel = TextView(this).apply {
             text = selectedVoiceName?.let { "चुनी गई फाइल: $it" } ?: "अभी कोई audio नहीं चुना गया"
@@ -511,13 +517,63 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             voiceFileLabel?.text = "अभी कोई audio नहीं चुना गया"
         }
         label("Supported formats: MP3, WAV, M4A और अन्य audio files।")
-        label("अगला चरण: चुने हुए sample से आवाज़ बनाने के लिए असली voice-cloning model जोड़ना होगा।")
+        label("Default sample ऐप में शामिल है और preview किया जा सकता है। यह रिकॉर्डिंग अभी voice-cloning model नहीं है; इससे नया speech generate करने के लिए अलग cloning engine/server जरूरी होगा।")
         label(if (cloneMode == "Offline") "Offline मॉडल फोन में डाउनलोड होकर चलेगा; मॉडल का आकार और फोन की क्षमता इसकी गति तय करेंगे।" else "Online मॉडल के लिए सुरक्षित server/API connection चाहिए; API key ऐप में सीधे नहीं रखेंगे।")
+        button("चुनी हुई Voice सुनें") {
+            val uri = selectedVoiceUri
+            if (uri == null) toast("पहले voice sample चुनें") else playAudio(uri)
+        }
         button("Voice Clone तैयार करें") {
             if (selectedVoiceUri == null) toast("पहले अपनी audio recording चुनें")
-            else toast("Audio sample चुना हुआ है। Voice-cloning engine अभी integrate किया जा रहा है।")
+            else toast("Voice sample तैयार है। असली voice cloning के लिए compatible AI engine और सुरक्षित server connection अगला चरण है।")
         }
         button("वापस") { home() }
+    }
+
+
+    private fun useBundledNewsVoice() {
+        try {
+            val out = File(cacheDir, "default_news_anchor.mp3")
+            assets.open("default_news_anchor.mp3").use { input ->
+                FileOutputStream(out).use { output -> input.copyTo(output) }
+            }
+            selectedVoiceUri = Uri.fromFile(out)
+            selectedVoiceName = "My Default News Voice (included sample)"
+            voiceFileLabel?.text = "चुनी गई फाइल: $selectedVoiceName"
+            toast("आपकी Default News Anchor Voice चुन ली गई")
+        } catch (e: Exception) {
+            toast("Default voice sample नहीं खुला: ${e.message}")
+        }
+    }
+
+    private fun playBundledNewsVoice() {
+        try {
+            val afd = assets.openFd("default_news_anchor.mp3")
+            samplePlayer?.release()
+            samplePlayer = MediaPlayer().apply {
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
+                prepare()
+                start()
+            }
+            afd.close()
+        } catch (e: Exception) {
+            toast("Audio preview नहीं चल पाया: ${e.message}")
+        }
+    }
+
+    private fun playAudio(uri: Uri) {
+        try {
+            samplePlayer?.release()
+            samplePlayer = MediaPlayer().apply {
+                setDataSource(this@MainActivity, uri)
+                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
+                prepare()
+                start()
+            }
+        } catch (e: Exception) {
+            toast("Audio नहीं चल पाया: ${e.message}")
+        }
     }
 
     private fun pickVoiceAudio() {
@@ -700,16 +756,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 talkingPhoto()
             }
         }
-        else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
-            newsPhotoUris.clear()
-            data?.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) {
-                    newsPhotoUris.add(clip.getItemAt(i).uri)
-                }
-            } ?: data?.data?.let { newsPhotoUris.add(it) }
-            toast("${newsPhotoUris.size} फोटो चुनी गईं")
-            newsVideoMaker()
-        }
     }
 
 
@@ -884,6 +930,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        samplePlayer?.release()
+        samplePlayer = null
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
