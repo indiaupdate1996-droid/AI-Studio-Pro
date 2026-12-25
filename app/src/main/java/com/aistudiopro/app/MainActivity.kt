@@ -1545,76 +1545,129 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val tracks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         if (!timelineCollapsed) {
-            val clipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            // One combined timeline: media clips stay together in a single row.
+            // Audio and text are shown as compact project information, not separate tracks.
+            val summary = TextView(this).apply {
+                text = "♫ ${editorAudioName ?: "Audio नहीं चुना"}   •   T ${if (editorText.isBlank()) "Text नहीं जोड़ा" else editorText.take(28)}"
+                textSize = 11f
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.rgb(205, 210, 220))
+                setBackgroundColor(Color.rgb(25, 27, 33))
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+            }
+            tracks.addView(summary, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(8)
+            })
+
+            val clipScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+            }
             val clipRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
+                setPadding(0, dp(4), 0, dp(8))
             }
-            clipRow.addView(TextView(this).apply {
-                text = "Thumbnail"
+
+            val addClip = TextView(this).apply {
+                text = "+ Media"
                 textSize = 12f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 setBackgroundColor(Color.rgb(54, 48, 72))
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setOnClickListener { openInAppMediaPicker("Image") }
-            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener { openInAppMediaPicker() }
+            }
+            clipRow.addView(addClip, LinearLayout.LayoutParams(-2, dp(54)).apply {
+                rightMargin = dp(8)
+            })
 
             if (editorPhotos.isEmpty()) {
                 clipRow.addView(TextView(this).apply {
-                    text = "Media से फोटो क्लिप जोड़ें"
-                    textSize = 13f
+                    text = "Media से फोटो / वीडियो क्लिप जोड़ें"
+                    textSize = 12f
                     setTextColor(Color.rgb(140, 145, 155))
-                })
+                    gravity = Gravity.CENTER_VERTICAL
+                }, LinearLayout.LayoutParams(-2, dp(54)))
             } else {
                 editorPhotos.forEachIndexed { index, uri ->
                     val name = queryDisplayName(uri) ?: "Clip ${index + 1}"
-                    val clipW = (dp(120) * timelineZoomScale).toInt().coerceAtLeast(dp(80))
-                    clipRow.addView(TextView(this).apply {
-                        text = "🖼 ${index + 1}. ${name.take(12)} (${newsPhotoSeconds}s) ✕"
-                        textSize = 12f
-                        setSingleLine(true)
-                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    val clipW = (dp(132) * timelineZoomScale).toInt().coerceAtLeast(dp(96))
+                    val clip = TextView(this).apply {
+                        text = "${index + 1}  ${name.take(13)}\n${newsPhotoSeconds}s   ⋮"
+                        textSize = 11f
+                        gravity = Gravity.CENTER
+                        setLineSpacing(dp(2).toFloat(), 1f)
                         setTextColor(Color.WHITE)
-                        setBackgroundColor(Color.rgb(42, 46, 56))
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
-                        setOnClickListener { editorPhotos.removeAt(index); videoEditor() }
-                    }, LinearLayout.LayoutParams(clipW, -2).apply { rightMargin = dp(8) })
+                        setBackground(android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = dp(7).toFloat()
+                            setColor(Color.rgb(42, 46, 56))
+                            setStroke(dp(1), Color.rgb(75, 82, 96))
+                        })
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
+                        setOnClickListener {
+                            val choices = arrayOf("एक स्थान आगे करें", "एक स्थान पीछे करें", "क्लिप हटाएँ", "रद्द करें")
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Clip ${index + 1}")
+                                .setItems(choices) { dialog, which ->
+                                    when (which) {
+                                        0 -> if (index < editorPhotos.lastIndex) {
+                                            val item = editorPhotos.removeAt(index)
+                                            editorPhotos.add(index + 1, item)
+                                            editorLastUpdated = "Just now"
+                                            videoEditor()
+                                        } else toast("यह आखिरी क्लिप है")
+                                        1 -> if (index > 0) {
+                                            val item = editorPhotos.removeAt(index)
+                                            editorPhotos.add(index - 1, item)
+                                            editorLastUpdated = "Just now"
+                                            videoEditor()
+                                        } else toast("यह पहली क्लिप है")
+                                        2 -> {
+                                            editorPhotos.removeAt(index)
+                                            editorLastUpdated = "Just now"
+                                            videoEditor()
+                                        }
+                                    }
+                                    dialog.dismiss()
+                                }
+                                .show()
+                        }
+                    }
+                    clipRow.addView(clip, LinearLayout.LayoutParams(clipW, dp(58)).apply {
+                        rightMargin = dp(8)
+                    })
                 }
             }
             clipScroll.addView(clipRow)
-            tracks.addView(clipScroll)
+            tracks.addView(clipScroll, LinearLayout.LayoutParams(-1, -2))
 
-            tracks.addView(TextView(this).apply {
-                text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
-                textSize = 12f
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
+            // Keep the existing audio/text editing actions available without creating
+            // extra timeline lanes, so the project remains a single combined timeline.
+            val quickActions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            quickActions.addView(TextView(this).apply {
+                text = "♫ Audio"
+                textSize = 11f
                 setTextColor(Color.rgb(175, 210, 255))
+                setPadding(dp(10), dp(7), dp(10), dp(7))
                 setBackgroundColor(Color.rgb(28, 38, 52))
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setOnClickListener { exportEditorVideo() }
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-
-            val layerSummary = if (editorOverlayLayers.isEmpty()) "" else " [${editorOverlayLayers.joinToString(", ")}]"
-            tracks.addView(TextView(this).apply {
-                text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(45)}$layerSummary  •  Clear"
-                textSize = 12f
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                setOnClickListener { openInAppAudioBrowser() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+            quickActions.addView(TextView(this).apply {
+                text = "T Text / Layer"
+                textSize = 11f
                 setTextColor(Color.rgb(230, 220, 180))
+                setPadding(dp(10), dp(7), dp(10), dp(7))
                 setBackgroundColor(Color.rgb(48, 42, 28))
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setOnClickListener {
-                    editorPhotos.clear()
-                    editorOverlayLayers.clear()
-                    editorAudioUri = null
-                    editorAudioName = null
-                    editorText = ""
-                    videoEditor()
-                }
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                setOnClickListener { openLayerWheel() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            tracks.addView(quickActions, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(4)
+            })
         }
 
         timelineScroll.addView(tracks)
