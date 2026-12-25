@@ -1,21 +1,27 @@
-# AI Studio Pro Android Starter
+# AI Studio Pro Android — Version 0.6.0
 
-Included:
-- Text to Voice via Android's installed TextToSpeech engine (offline availability depends on installed voice data).
-- Image to JPG conversion; output is stored in the app-specific ConvertedJPG folder.
-- Voice Clone screen placeholder only. No voice-cloning model is integrated yet.
+This update adds a practical first editing workflow while preserving the existing tools.
+
+## Included
+- Branded home screen using the AI Studio Pro logo.
+- Project creation with name and aspect-ratio selection.
+- Basic photo-based editor: select multiple photos, preview the first photo, arrange/remove photo clips, set per-photo duration, add a text line, choose an audio file, and export an MP4 photo montage.
+- Audio track muxing for audio formats accepted by Android `MediaMuxer` (typically AAC/M4A; MP3 support varies by device and may be rejected).
+- Existing News Video Maker, GIF, Text-to-Voice, Talking Photo selection screen, and Voice Library remain available.
+- Bundled default news-anchor audio sample is available for preview and selection.
+
+## Important limitations
+- The editor currently edits photo clips, not arbitrary video clips. Full multi-track trimming, draggable timeline, transitions, keyframes, live playback and undo/redo are not implemented yet.
+- The export is a photo montage with a simple title/text band. It is not a full nonlinear video editor.
+- Audio muxing depends on the source audio codec supported by the Android MP4 muxer. AAC/M4A is the safest choice; MP3 may not be accepted on some devices.
+- The bundled voice file is a sample recording. It is not a voice-cloning model and cannot generate new speech in that voice by itself.
+- Talking Photo lip-sync and cinematic image-to-video still need separate AI models/services.
 
 ## Build with GitHub Actions
-1. Create a new empty GitHub repository.
-2. Upload all files and folders in this ZIP to the repository root.
-3. Open Actions and run "Build AI Studio Pro APK", or push to main.
-4. Download the `AI-Studio-Pro-debug-apk` artifact from the completed workflow.
-5. Extract it to get `app-debug.apk` and install it on your Android phone.
+1. Extract this ZIP.
+2. Upload the contents of `AI-Studio-Pro-main` to the root of your existing GitHub repository, replacing the old files.
+3. Commit the changes to `main`.
+4. Open **Actions** and wait for **Build AI Studio Pro APK** to finish successfully.
+5. Download the `AI-Studio-Pro-debug-apk` artifact and install `app-debug.apk`.
 
-This is starter source code and has not yet been built or tested on your phone. Genuine on-device voice cloning is a separate model integration and must be benchmarked on the target device.
-
-
-## Version 0.5.0 update
-- Added a starter Video Editor workspace with multi-photo selection, a text-layer dialog, audio selection, and a basic photo-montage MP4 export using the existing renderer.
-- Added Android system Back handling: return to Home from app screens; press Back twice on Home to exit.
-- Audio selection is currently a placeholder and is not mixed into exported MP4. Recording, AI tools, and full multi-track editing remain future work.
+Build and device testing must be completed by GitHub Actions and on the target phone. This source package has not been compiled in this environment.
