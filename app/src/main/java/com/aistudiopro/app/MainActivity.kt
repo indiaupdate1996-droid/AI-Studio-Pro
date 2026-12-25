@@ -18,6 +18,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaPlayer
 import android.media.MediaExtractor
+import android.media.MediaRecorder
 import android.view.View
 import java.nio.ByteBuffer
 import android.net.Uri
@@ -29,6 +30,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -76,10 +78,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var gifQuality: Int = 240
     private var samplePlayer: MediaPlayer? = null
     private val editorPhotos = mutableListOf<Uri>()
+    private val editorOverlayLayers = mutableListOf<String>()
     private var editorAudioUri: Uri? = null
     private var editorAudioName: String? = null
     private var editorProjectName: String = "Untitled video"
     private var editorRatio: String = "9:16"
+    private var editorLastUpdated: String = "Just now"
+    private var timelineCollapsed: Boolean = false
+    private var timelineZoomScale: Float = 1.0f
+    private var audioRecorder: MediaRecorder? = null
+    private var recordedAudioFile: File? = null
+    private var isRecordingAudio: Boolean = false
+    private var recordMuted: Boolean = false
     private var projectAdvancedExpanded: Boolean = false
     private var projectImportPending: Boolean = false
     private var photoDisplayMode: String = "Auto"
@@ -262,7 +272,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Bottom 5-tab bar (phone nav bar ke upar safe padding ke saath)
+        // Bottom 5-tab bar
         val bottomNav = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -335,7 +345,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Create New card (center aligned)
+        // Create New card
         val createCard = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.VERTICAL
@@ -381,25 +391,79 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Empty-state message
-        val emptyHint = TextView(this).apply {
-            text = "Tap 'Create New' button to start\ncreating!"
-            textSize = 15f
-            setTextColor(Color.rgb(209, 213, 219))
-            gravity = Gravity.CENTER
-            setLineSpacing(dp(4).toFloat(), 1.15f)
-        }
-        root.addView(
-            emptyHint,
-            android.widget.RelativeLayout.LayoutParams(
-                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                addRule(android.widget.RelativeLayout.ABOVE, bottomNav.id)
-                addRule(android.widget.RelativeLayout.BELOW, createCard.id)
-                addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL)
+        // Recent projects section or empty-state message
+        val hasProject = editorPhotos.isNotEmpty() || editorAudioUri != null || editorText.isNotBlank() || editorOverlayLayers.isNotEmpty()
+        if (hasProject) {
+            val projectCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.rgb(22, 24, 30))
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener { videoEditor() }
             }
-        )
+            val thumb = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.BLACK)
+                editorPhotos.firstOrNull()?.let { uri ->
+                    try {
+                        contentResolver.openInputStream(uri)?.use {
+                            setImageBitmap(BitmapFactory.decodeStream(it))
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            projectCard.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(58)))
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            val durSec = editorPhotos.size * newsPhotoSeconds
+            infoCol.addView(TextView(this).apply {
+                text = editorProjectName
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            infoCol.addView(TextView(this).apply {
+                text = "$editorRatio • ${editorPhotos.size} clips • ${durSec}s • $editorLastUpdated"
+                textSize = 12f
+                setTextColor(Color.rgb(165, 172, 184))
+                setPadding(0, dp(4), 0, 0)
+            })
+            projectCard.addView(infoCol, LinearLayout.LayoutParams(0, -2, 1f))
+            root.addView(
+                projectCard,
+                android.widget.RelativeLayout.LayoutParams(
+                    android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    addRule(android.widget.RelativeLayout.BELOW, createCard.id)
+                    leftMargin = dp(16)
+                    rightMargin = dp(16)
+                    topMargin = dp(16)
+                }
+            )
+        } else {
+            val emptyHint = TextView(this).apply {
+                text = "Tap 'Create New' button to start\ncreating!"
+                textSize = 15f
+                setTextColor(Color.rgb(209, 213, 219))
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(4).toFloat(), 1.15f)
+            }
+            root.addView(
+                emptyHint,
+                android.widget.RelativeLayout.LayoutParams(
+                    android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    addRule(android.widget.RelativeLayout.ABOVE, bottomNav.id)
+                    addRule(android.widget.RelativeLayout.BELOW, createCard.id)
+                    addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL)
+                }
+            )
+        }
 
         setContentView(root)
     }
@@ -414,7 +478,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(16), dp(36), dp(16), dp(24))
         }
 
-        // Top bar: X on left, Import pill on right
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -452,7 +515,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         header.addView(importButton)
         root.addView(header)
 
-        // Project name
         root.addView(TextView(this).apply {
             text = "Project name"
             textSize = 15f
@@ -472,7 +534,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         root.addView(nameInput, LinearLayout.LayoutParams(-1, -2))
 
-        // Aspect ratio
         root.addView(TextView(this).apply {
             text = "Aspect ratio"
             textSize = 15f
@@ -532,7 +593,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             })
         }
 
-        // Advanced toggle
         val advancedToggle = TextView(this).apply {
             text = if (projectAdvancedExpanded) "Advanced  ⌃" else "Advanced  ⌄"
             textSize = 15f
@@ -590,7 +650,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             root.addView(modeRow)
 
-            // Default photo duration row
             val durationRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -616,7 +675,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             root.addView(durationRow)
         }
 
-        // Bottom pill Create button
         val createButton = TextView(this).apply {
             text = "Create"
             textSize = 16f
@@ -631,10 +689,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener {
                 editorProjectName = nameInput.text.toString().trim().ifEmpty { "Untitled video" }
                 newsPhotoSeconds = defaultPhotoDurationSec.toInt().coerceAtLeast(1)
-                if (!projectImportPending) editorPhotos.clear()
+                if (!projectImportPending) {
+                    editorPhotos.clear()
+                    editorOverlayLayers.clear()
+                }
                 editorAudioUri = null
                 editorAudioName = null
                 editorText = ""
+                editorLastUpdated = "Just now"
                 projectImportPending = false
                 videoEditor()
             }
@@ -653,6 +715,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
     }
 
+    private fun ensureMediaPermissions() {
+        val neededPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO
+            )
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = neededPermissions.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 49)
+        }
+    }
+
     private fun videoEditor() {
         splashHandler.removeCallbacks(splashRunnable)
         currentScreen = "Video Editor"
@@ -660,180 +739,86 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(11, 12, 14))
-            setPadding(dp(8), dp(14), dp(22), dp(10))
+            setPadding(dp(8), dp(14), dp(26), dp(10))
         }
 
-        fun openInAppMediaPicker(filterType: String = "All") {
-            val neededPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                arrayOf(
-                    android.Manifest.permission.READ_MEDIA_IMAGES,
-                    android.Manifest.permission.READ_MEDIA_VIDEO
-                )
-            } else {
-                arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-            val missing = neededPermissions.filter {
-                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-            if (missing.isNotEmpty()) {
-                requestPermissions(missing.toTypedArray(), 49)
-                toast("Gallery dikhane ke liye Media permission allow karein")
-            }
+        fun openInAppMediaPicker(filterType: String = "All", folderFilter: String = "All") {
+            ensureMediaPermissions()
+            data class MediaEntry(val title: String, val uri: Uri, val kind: String, val bucket: String)
+            val entries = mutableListOf<MediaEntry>()
+            val buckets = linkedSetOf("All")
 
-            data class MediaEntry(val title: String, val uri: Uri, val kind: String)
-            val items = mutableListOf<MediaEntry>()
+            fun queryCollection(collection: Uri, kind: String) {
+                try {
+                    val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
+                    } else {
+                        MediaStore.MediaColumns.DISPLAY_NAME
+                    }
+                    contentResolver.query(
+                        collection,
+                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, bucketCol),
+                        null,
+                        null,
+                        "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val bIdx = cursor.getColumnIndex(bucketCol)
+                        var count = 0
+                        while (cursor.moveToNext() && count < 48) {
+                            val id = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                            if (id >= 0) {
+                                val uri = Uri.withAppendedPath(collection, id.toString())
+                                val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: kind else kind
+                                val bucket = if (bIdx >= 0) cursor.getString(bIdx) ?: "Other" else "Other"
+                                buckets.add(bucket)
+                                entries.add(MediaEntry(name, uri, kind, bucket))
+                                count++
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
 
             if (filterType == "All" || filterType == "Image") {
-                try {
-                    contentResolver.query(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-                    )?.use { cursor ->
-                        val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
-                        val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-                        var count = 0
-                        while (cursor.moveToNext() && count < 20) {
-                            val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
-                            if (id >= 0) {
-                                val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
-                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Image" else "Image"
-                                items.add(MediaEntry(name, uri, "Image"))
-                                count++
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                }
+                queryCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Image")
             }
-
             if (filterType == "All" || filterType == "Video") {
-                try {
-                    contentResolver.query(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-                    )?.use { cursor ->
-                        val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
-                        val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-                        var count = 0
-                        while (cursor.moveToNext() && count < 20) {
-                            val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
-                            if (id >= 0) {
-                                val uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString())
-                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "Video" else "Video"
-                                items.add(MediaEntry(name, uri, "Video"))
-                                count++
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                }
+                queryCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "Video")
             }
-
-            val dialogView = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.rgb(18, 20, 25))
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-            }
-            dialogView.addView(TextView(this).apply {
-                text = "Media Browser  •  $filterType"
-                textSize = 16f
-                setTextColor(Color.WHITE)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            })
+            val filtered = entries.filter { folderFilter == "All" || it.bucket.equals(folderFilter, true) }
 
             var activeDialog: AlertDialog? = null
-
-            val tabRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(10), 0, dp(10))
-            }
-            listOf("All", "Image", "Video").forEach { tab ->
-                val isSelected = tab == filterType
-                tabRow.addView(TextView(this).apply {
-                    text = tab
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    setTextColor(if (isSelected) Color.WHITE else Color.rgb(175, 180, 190))
-                    setBackgroundColor(if (isSelected) Color.rgb(220, 56, 62) else Color.rgb(32, 36, 44))
-                    setPadding(dp(14), dp(6), dp(14), dp(6))
-                    setOnClickListener {
-                        activeDialog?.dismiss()
-                        openInAppMediaPicker(tab)
-                    }
-                }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
-            }
-            dialogView.addView(tabRow)
-
-            val scroll = ScrollView(this)
-            val list = LinearLayout(this).apply {
+            val sheet = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(4), 0, dp(8))
+                setBackgroundColor(Color.rgb(16, 18, 22))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
             }
-
-            if (items.isEmpty()) {
-                list.addView(TextView(this).apply {
-                    text = "Gallery items nahi mile. Permission allow karein ya 'More from Files' use karein."
-                    textSize = 13f
-                    setTextColor(Color.rgb(180, 186, 196))
-                    setPadding(0, dp(10), 0, dp(12))
-                })
-            } else {
-                items.forEach { entry ->
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setBackgroundColor(Color.rgb(28, 31, 38))
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
-                        setOnClickListener {
-                            editorPhotos.add(entry.uri)
-                            toast("Added: ${entry.title}")
-                            activeDialog?.dismiss()
-                            videoEditor()
-                        }
-                    }
-                    val thumb = ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        setBackgroundColor(Color.BLACK)
-                        if (entry.kind == "Image") {
-                            try {
-                                contentResolver.openInputStream(entry.uri)?.use {
-                                    setImageBitmap(BitmapFactory.decodeStream(it))
-                                }
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                    row.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(42)))
-                    row.addView(TextView(this).apply {
-                        text = "[${entry.kind}] ${entry.title}"
-                        textSize = 13f
-                        setSingleLine(true)
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        setTextColor(Color.WHITE)
-                        setPadding(dp(12), 0, 0, 0)
-                    }, LinearLayout.LayoutParams(0, -2, 1f))
-                    list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                        bottomMargin = dp(8)
-                    })
-                }
-            }
-            scroll.addView(list)
-            dialogView.addView(scroll, LinearLayout.LayoutParams(-1, dp(170)))
-
-            val actionsRow = LinearLayout(this).apply {
+            val topBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
-                setPadding(0, dp(8), 0, 0)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), 0, dp(4), dp(8))
             }
-            actionsRow.addView(Button(this).apply {
-                text = "More from Files"
-                isAllCaps = false
+            topBar.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 20f
+                setTextColor(Color.WHITE)
+                setPadding(dp(8), dp(2), dp(14), dp(2))
+                setOnClickListener { activeDialog?.dismiss() }
+            })
+            topBar.addView(TextView(this).apply {
+                text = "Media • $filterType • $folderFilter"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            topBar.addView(TextView(this).apply {
+                text = "Files"
+                textSize = 13f
+                setTextColor(Color.rgb(255, 110, 115))
+                setPadding(dp(10), dp(6), dp(10), dp(6))
                 setOnClickListener {
                     activeDialog?.dismiss()
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -844,20 +829,405 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     startActivityForResult(intent, editorPhotosRequest)
                 }
             })
-            actionsRow.addView(Button(this).apply {
+            sheet.addView(topBar)
+
+            val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val sideScroll = ScrollView(this).apply {
+                setBackgroundColor(Color.rgb(22, 24, 30))
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+            }
+            val sideCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            listOf("All", "Image", "Video").forEach { kind ->
+                val active = filterType == kind
+                sideCol.addView(TextView(this).apply {
+                    text = kind
+                    textSize = 12f
+                    setTextColor(if (active) Color.WHITE else Color.rgb(165, 170, 180))
+                    setBackgroundColor(if (active) Color.rgb(220, 56, 62) else Color.TRANSPARENT)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setOnClickListener { activeDialog?.dismiss(); openInAppMediaPicker(kind, folderFilter) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+            buckets.take(8).forEach { bucket ->
+                val active = folderFilter.equals(bucket, true)
+                sideCol.addView(TextView(this).apply {
+                    text = bucket
+                    textSize = 11f
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(if (active) Color.rgb(255, 120, 125) else Color.rgb(185, 190, 200))
+                    setBackgroundColor(if (active) Color.rgb(44, 28, 32) else Color.TRANSPARENT)
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    setOnClickListener { activeDialog?.dismiss(); openInAppMediaPicker(filterType, bucket) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            }
+            sideScroll.addView(sideCol)
+            body.addView(sideScroll, LinearLayout.LayoutParams(dp(116), -1))
+
+            val gridScroll = ScrollView(this).apply { setPadding(dp(10), 0, 0, 0) }
+            val gridCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (filtered.isEmpty()) {
+                gridCol.addView(TextView(this).apply {
+                    text = "Is filter/folder mein media nahi mila. 'Files' se chunein."
+                    textSize = 13f
+                    setTextColor(Color.rgb(175, 180, 190))
+                    setPadding(dp(8), dp(16), dp(8), dp(16))
+                })
+            } else {
+                val cols = 4
+                filtered.chunked(cols).forEach { rowItems ->
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    rowItems.forEach { item ->
+                        val cell = FrameLayout(this).apply {
+                            setBackgroundColor(Color.rgb(28, 31, 38))
+                            setOnClickListener {
+                                editorPhotos.add(item.uri)
+                                editorLastUpdated = "Just now"
+                                toast("Added: ${item.title}")
+                                activeDialog?.dismiss()
+                                videoEditor()
+                            }
+                        }
+                        val thumb = ImageView(this).apply {
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            if (item.kind == "Image") {
+                                try {
+                                    contentResolver.openInputStream(item.uri)?.use {
+                                        setImageBitmap(BitmapFactory.decodeStream(it))
+                                    }
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                        cell.addView(thumb, FrameLayout.LayoutParams(-1, -1))
+                        if (item.kind == "Video") {
+                            cell.addView(TextView(this).apply {
+                                text = "▶ VID"
+                                textSize = 10f
+                                setTextColor(Color.WHITE)
+                                setBackgroundColor(Color.argb(170, 0, 0, 0))
+                                setPadding(dp(6), dp(2), dp(6), dp(2))
+                            }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START))
+                        }
+                        row.addView(cell, LinearLayout.LayoutParams(0, dp(88), 1f).apply {
+                            rightMargin = dp(6)
+                            bottomMargin = dp(6)
+                        })
+                    }
+                    repeat(cols - rowItems.size) { row.addView(View(this), LinearLayout.LayoutParams(0, dp(88), 1f)) }
+                    gridCol.addView(row)
+                }
+            }
+            gridScroll.addView(gridCol)
+            body.addView(gridScroll, LinearLayout.LayoutParams(0, -1, 1f))
+            sheet.addView(body, LinearLayout.LayoutParams(-1, dp(280)))
+
+            activeDialog = AlertDialog.Builder(this).setView(sheet).create()
+            activeDialog.show()
+            activeDialog.window?.setLayout(
+                (resources.displayMetrics.widthPixels * 0.96f).toInt(),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        fun openInAppAudioBrowser(tab: String = "Music") {
+            var activeDialog: AlertDialog? = null
+            val sheet = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.rgb(18, 20, 25))
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }
+            sheet.addView(TextView(this).apply {
+                text = "Audio Browser  •  $tab"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+
+            val tabRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, dp(10))
+            }
+            listOf("Music", "Recorded", "My Assets").forEach { t ->
+                val sel = t == tab
+                tabRow.addView(TextView(this).apply {
+                    text = t
+                    textSize = 12f
+                    setTextColor(if (sel) Color.WHITE else Color.rgb(175, 180, 190))
+                    setBackgroundColor(if (sel) Color.rgb(220, 56, 62) else Color.rgb(32, 36, 44))
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    setOnClickListener { activeDialog?.dismiss(); openInAppAudioBrowser(t) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+            }
+            sheet.addView(tabRow)
+
+            val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (tab == "Music" || tab == "My Assets") {
+                val bundledRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(Color.rgb(28, 34, 44))
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener {
+                        try {
+                            val out = File(cacheDir, "default_news_anchor.mp3")
+                            assets.open("default_news_anchor.mp3").use { input ->
+                                FileOutputStream(out).use { output -> input.copyTo(output) }
+                            }
+                            editorAudioUri = Uri.fromFile(out)
+                            editorAudioName = "Default News Voice"
+                            editorLastUpdated = "Just now"
+                            activeDialog?.dismiss()
+                            videoEditor()
+                        } catch (_: Exception) {
+                            toast("Bundled audio nahi mila")
+                        }
+                    }
+                }
+                bundledRow.addView(TextView(this).apply {
+                    text = "♫ Default News Anchor Voice (Bundled)"
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                bundledRow.addView(TextView(this).apply {
+                    text = "▶"
+                    textSize = 16f
+                    setTextColor(Color.rgb(120, 210, 255))
+                    setPadding(dp(12), 0, dp(4), 0)
+                    setOnClickListener { playBundledNewsVoice() }
+                })
+                listCol.addView(bundledRow)
+            }
+
+            if (tab == "Recorded") {
+                val recFile = recordedAudioFile
+                if (recFile != null && recFile.exists()) {
+                    val recRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundColor(Color.rgb(36, 28, 32))
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        setOnClickListener {
+                            editorAudioUri = Uri.fromFile(recFile)
+                            editorAudioName = recFile.name
+                            editorLastUpdated = "Just now"
+                            activeDialog?.dismiss()
+                            videoEditor()
+                        }
+                    }
+                    recRow.addView(TextView(this).apply {
+                        text = "🎙 ${recFile.name}"
+                        textSize = 13f
+                        setTextColor(Color.WHITE)
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    recRow.addView(TextView(this).apply {
+                        text = "▶"
+                        textSize = 16f
+                        setTextColor(Color.rgb(255, 130, 130))
+                        setOnClickListener { playAudio(Uri.fromFile(recFile)) }
+                    })
+                    listCol.addView(recRow)
+                } else {
+                    listCol.addView(TextView(this).apply {
+                        text = "Abhi koi recording nahi hai. REC se record karein."
+                        textSize = 13f
+                        setTextColor(Color.rgb(175, 180, 190))
+                    })
+                }
+            }
+
+            val scroll = ScrollView(this).apply { addView(listCol) }
+            sheet.addView(scroll, LinearLayout.LayoutParams(-1, dp(160)))
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, dp(10), 0, 0)
+            }
+            btnRow.addView(Button(this).apply {
+                text = "More from Files"
+                isAllCaps = false
+                setOnClickListener {
+                    activeDialog?.dismiss()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                    }
+                    startActivityForResult(intent, editorAudioRequest)
+                }
+            })
+            btnRow.addView(Button(this).apply {
                 text = "Close"
                 isAllCaps = false
                 setOnClickListener { activeDialog?.dismiss() }
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-            dialogView.addView(actionsRow)
+            sheet.addView(btnRow)
 
-            activeDialog = AlertDialog.Builder(this)
-                .setView(dialogView)
-                .create()
+            activeDialog = AlertDialog.Builder(this).setView(sheet).create()
             activeDialog.show()
         }
 
-        // Top section: Left rail + Preview + Right wheel
+        fun openLayerWheel() {
+            var activeDialog: AlertDialog? = null
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(Color.rgb(20, 22, 27))
+                setPadding(dp(20), dp(18), dp(20), dp(18))
+            }
+            box.addView(TextView(this).apply {
+                text = "Layer"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            val wheel = FrameLayout(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(30, 33, 40))
+                    setStroke(dp(1), Color.rgb(70, 76, 88))
+                }
+            }
+            fun layerBtn(title: String, gravityFlag: Int, mx: Int = 0, my: Int = 0, action: () -> Unit) {
+                wheel.addView(TextView(this).apply {
+                    text = title
+                    textSize = 11f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setOnClickListener { activeDialog?.dismiss(); action() }
+                }, FrameLayout.LayoutParams(dp(64), dp(34), gravityFlag).apply {
+                    leftMargin = dp(mx); rightMargin = dp(mx); topMargin = dp(my); bottomMargin = dp(my)
+                })
+            }
+            layerBtn("Media", Gravity.TOP or Gravity.CENTER_HORIZONTAL, my = 14) { openInAppMediaPicker("Image") }
+            layerBtn("Effect", Gravity.TOP or Gravity.END, mx = 16, my = 52) {
+                editorOverlayLayers.add("Effect: Zoom")
+                videoEditor()
+            }
+            layerBtn("Sticker", Gravity.BOTTOM or Gravity.END, mx = 22, my = 46) {
+                editorOverlayLayers.add("Sticker: Badge")
+                videoEditor()
+            }
+            layerBtn("Handwriting", Gravity.BOTTOM or Gravity.START, mx = 10, my = 46) {
+                editorOverlayLayers.add("Handwriting")
+                videoEditor()
+            }
+            layerBtn("Text", Gravity.TOP or Gravity.START, mx = 18, my = 52) {
+                setup("Text Layer")
+                val input = EditText(this@MainActivity).apply {
+                    minLines = 3
+                    setText(editorText)
+                    hint = "वीडियो पर दिखने वाला टेक्स्ट लिखें"
+                    setTextColor(Color.WHITE)
+                    setHintTextColor(Color.LTGRAY)
+                }
+                base.addView(input, LinearLayout.LayoutParams(-1, -2))
+                button("टेक्स्ट सेव करें") { editorText = input.text.toString(); editorLastUpdated = "Just now"; videoEditor() }
+                button("रद्द करें") { videoEditor() }
+            }
+            wheel.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 18f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.rgb(215, 58, 64))
+                }
+                setOnClickListener { activeDialog?.dismiss() }
+            }, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+
+            box.addView(wheel, LinearLayout.LayoutParams(dp(210), dp(210)).apply { topMargin = dp(12) })
+            activeDialog = AlertDialog.Builder(this).setView(box).create()
+            activeDialog.show()
+        }
+
+        fun openRecordPanel() {
+            var activeDialog: AlertDialog? = null
+            val panel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundColor(Color.rgb(20, 22, 27))
+                setPadding(dp(20), dp(18), dp(20), dp(18))
+            }
+            panel.addView(TextView(this).apply {
+                text = if (isRecordingAudio) "Recording..." else "Voice Record"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, dp(12))
+            }
+            row.addView(Button(this).apply {
+                text = if (isRecordingAudio) "Stop" else "Start"
+                isAllCaps = false
+                setOnClickListener {
+                    if (!isRecordingAudio) {
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 50)
+                            toast("Microphone permission allow karein")
+                            return@setOnClickListener
+                        }
+                        try {
+                            val outFile = File(cacheDir, "rec_${System.currentTimeMillis()}.m4a")
+                            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this@MainActivity) else MediaRecorder()
+                            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            recorder.setOutputFile(outFile.absolutePath)
+                            recorder.prepare()
+                            recorder.start()
+                            audioRecorder = recorder
+                            recordedAudioFile = outFile
+                            isRecordingAudio = true
+                            activeDialog?.dismiss()
+                            openRecordPanel()
+                        } catch (e: Exception) {
+                            toast("Record start nahi hua: ${e.message}")
+                        }
+                    } else {
+                        try {
+                            audioRecorder?.stop()
+                        } catch (_: Exception) {
+                        }
+                        audioRecorder?.release()
+                        audioRecorder = null
+                        isRecordingAudio = false
+                        recordedAudioFile?.let { file ->
+                            if (!recordMuted) {
+                                editorAudioUri = Uri.fromFile(file)
+                                editorAudioName = file.name
+                                editorLastUpdated = "Just now"
+                            }
+                        }
+                        activeDialog?.dismiss()
+                        videoEditor()
+                    }
+                }
+            })
+            row.addView(Button(this).apply {
+                text = if (recordMuted) "Unmute" else "Mute"
+                isAllCaps = false
+                setOnClickListener {
+                    recordMuted = !recordMuted
+                    activeDialog?.dismiss()
+                    openRecordPanel()
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) })
+            panel.addView(row)
+            panel.addView(Button(this).apply {
+                text = "Close"
+                isAllCaps = false
+                setOnClickListener { activeDialog?.dismiss() }
+            })
+            activeDialog = AlertDialog.Builder(this).setView(panel).create()
+            activeDialog.show()
+        }
+
+        // Top section
         val topSection = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -874,6 +1244,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             "↩" to {
                 if (editorPhotos.isNotEmpty()) {
                     editorPhotos.removeAt(editorPhotos.lastIndex)
+                    editorLastUpdated = "Just now"
                     toast("आखिरी क्लिप हटाई गई")
                     videoEditor()
                 } else toast("Undo के लिए कोई क्लिप नहीं")
@@ -900,59 +1271,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         topSection.addView(leftRail, LinearLayout.LayoutParams(dp(42), -2))
 
-        // Center preview canvas
-        val previewHeight = if (editorRatio == "16:9" || editorRatio == "2.35:1") dp(176) else dp(206)
-        val previewBox = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        // Preview canvas
+        val previewHeight = if (editorRatio == "16:9" || editorRatio == "2.35:1") dp(176) else dp(204)
+        val previewBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Video preview"
         }
-        val firstPhoto = editorPhotos.firstOrNull()
-        if (firstPhoto != null) {
+        editorPhotos.firstOrNull()?.let { uri ->
             try {
-                contentResolver.openInputStream(firstPhoto)?.use {
-                    preview.setImageBitmap(BitmapFactory.decodeStream(it))
-                }
+                contentResolver.openInputStream(uri)?.use { preview.setImageBitmap(BitmapFactory.decodeStream(it)) }
             } catch (_: Exception) {
             }
         }
-        previewBox.addView(
-            preview,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        previewBox.addView(preview, FrameLayout.LayoutParams(-1, -1))
         val badgeText = if (editorPhotos.isEmpty()) {
             "$editorProjectName • $editorRatio • Media चुनें"
         } else {
             "$editorProjectName • $editorRatio • ${editorPhotos.size} clips • ${newsPhotoSeconds}s"
         }
-        previewBox.addView(
-            TextView(this).apply {
-                text = badgeText
-                textSize = 11f
-                setTextColor(Color.rgb(220, 224, 232))
-                setBackgroundColor(Color.argb(145, 0, 0, 0))
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-            },
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
-            ).apply {
-                leftMargin = dp(8)
-                topMargin = dp(8)
-            }
-        )
+        previewBox.addView(TextView(this).apply {
+            text = badgeText
+            textSize = 11f
+            setTextColor(Color.rgb(220, 224, 232))
+            setBackgroundColor(Color.argb(145, 0, 0, 0))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(8); topMargin = dp(8)
+        })
         topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
-        // Right radial/wheel dock
-        val rightDock = FrameLayout(this).apply {
-            setPadding(dp(8), dp(4), dp(10), dp(4))
-        }
+        // Right wheel dock
+        val rightDock = FrameLayout(this).apply { setPadding(dp(8), dp(4), dp(14), dp(4)) }
         val wheelBg = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
@@ -960,228 +1310,167 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setStroke(dp(1), Color.rgb(48, 52, 60))
             }
         }
-        wheelBg.addView(
-            TextView(this).apply {
-                text = "AI"
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.rgb(88, 92, 100))
-                }
-                setOnClickListener { toast("AI tools का इंजन अलग से जोड़ना होगा।") }
-            },
-            FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
-        )
-        wheelBg.addView(
-            TextView(this).apply {
-                text = "Media"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setOnClickListener { openInAppMediaPicker() }
-            },
-            FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(8)
+        wheelBg.addView(TextView(this).apply {
+            text = "AI"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(88, 92, 100))
             }
-        )
-        wheelBg.addView(
-            TextView(this).apply {
-                text = "REC"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    toast("रिकॉर्डिंग सुविधा अगले चरण में जोड़ी जाएगी। अभी Audio से रिकॉर्ड की हुई फाइल चुन सकते हैं।")
-                }
-            },
-            FrameLayout.LayoutParams(dp(56), dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dp(8)
+            setOnClickListener { toast("AI tools: Voice Clone, TTS, Talking Photo Home/Top bar se kholen.") }
+        }, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+        wheelBg.addView(TextView(this).apply {
+            text = "Media"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setOnClickListener { openInAppMediaPicker() }
+        }, FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
+        wheelBg.addView(TextView(this).apply {
+            text = "REC"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setOnClickListener { openRecordPanel() }
+        }, FrameLayout.LayoutParams(dp(56), dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(8) })
+        wheelBg.addView(TextView(this).apply {
+            text = "Layer"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setOnClickListener { openLayerWheel() }
+        }, FrameLayout.LayoutParams(dp(52), dp(36), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(4) })
+        wheelBg.addView(TextView(this).apply {
+            text = "Audio"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setOnClickListener { openInAppAudioBrowser() }
+        }, FrameLayout.LayoutParams(dp(52), dp(36), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(4) })
+
+        rightDock.addView(wheelBg, FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER))
+        rightDock.addView(TextView(this).apply {
+            text = "↑"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(58, 60, 66))
             }
-        )
-        wheelBg.addView(
-            TextView(this).apply {
-                text = "Layer"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    setup("Text Layer")
-                    val input = EditText(this@MainActivity).apply {
-                        minLines = 3
-                        setText(editorText)
-                        hint = "वीडियो पर दिखने वाला टेक्स्ट लिखें"
-                        setTextColor(Color.WHITE)
-                        setHintTextColor(Color.LTGRAY)
-                    }
-                    base.addView(input, LinearLayout.LayoutParams(-1, -2))
-                    button("टेक्स्ट सेव करें") { editorText = input.text.toString(); videoEditor() }
-                    button("रद्द करें") { videoEditor() }
-                }
-            },
-            FrameLayout.LayoutParams(dp(52), dp(36), Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                leftMargin = dp(4)
+            setOnClickListener { exportEditorVideo() }
+        }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END))
+        rightDock.addView(TextView(this).apply {
+            text = "⌂"
+            textSize = 15f
+            setTextColor(Color.rgb(185, 190, 200))
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(36, 38, 44))
             }
-        )
-        wheelBg.addView(
-            TextView(this).apply {
-                text = "Audio"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "audio/*"
-                    }
-                    startActivityForResult(intent, editorAudioRequest)
-                }
-            },
-            FrameLayout.LayoutParams(dp(52), dp(36), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                rightMargin = dp(4)
+            setOnClickListener { home() }
+        }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.START))
+        rightDock.addView(TextView(this).apply {
+            text = "▶"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(58, 60, 66))
             }
-        )
-        rightDock.addView(
-            wheelBg,
-            FrameLayout.LayoutParams(dp(152), dp(152), Gravity.CENTER)
-        )
-        rightDock.addView(
-            TextView(this).apply {
-                text = "↑"
-                textSize = 17f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.rgb(58, 60, 66))
-                }
-                setOnClickListener { exportEditorVideo() }
-            },
-            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END)
-        )
-        rightDock.addView(
-            TextView(this).apply {
-                text = "⌂"
-                textSize = 15f
-                setTextColor(Color.rgb(185, 190, 200))
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.rgb(36, 38, 44))
-                }
-                setOnClickListener { home() }
-            },
-            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.START)
-        )
-        rightDock.addView(
-            TextView(this).apply {
-                text = "▶"
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.rgb(58, 60, 66))
-                }
-                setOnClickListener {
-                    editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें या Export MP4 दबाएँ")
-                }
-            },
-            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END)
-        )
-        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(194), dp(212)))
+            setOnClickListener {
+                editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें या Export MP4 दबाएँ")
+            }
+        }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END))
+        topSection.addView(rightDock, LinearLayout.LayoutParams(dp(196), dp(212)))
 
         root.addView(topSection, LinearLayout.LayoutParams(-1, dp(214)))
 
         // Bottom timeline area
-        val timelineContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(18, 19, 23))
-        }
+        val timelineContainer = FrameLayout(this).apply { setBackgroundColor(Color.rgb(18, 19, 23)) }
+        val timelineScroll = ScrollView(this).apply { setPadding(dp(54), dp(32), dp(14), dp(28)) }
+        val tracks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        val timelineScroll = ScrollView(this).apply {
-            setPadding(dp(54), dp(32), dp(14), dp(28))
-        }
-        val tracks = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val clipScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val clipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        if (editorPhotos.isEmpty()) {
+        if (!timelineCollapsed) {
+            val clipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val clipRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
             clipRow.addView(TextView(this).apply {
-                text = "Media से फोटो क्लिप जोड़ें"
-                textSize = 13f
-                setTextColor(Color.rgb(140, 145, 155))
-            })
-        } else {
-            editorPhotos.forEachIndexed { index, uri ->
-                val name = queryDisplayName(uri) ?: "Clip ${index + 1}"
+                text = "Thumbnail"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setBackgroundColor(Color.rgb(54, 48, 72))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener { openInAppMediaPicker("Image") }
+            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+
+            if (editorPhotos.isEmpty()) {
                 clipRow.addView(TextView(this).apply {
-                    text = "🖼 ${index + 1}. ${name.take(14)} (${newsPhotoSeconds}s)  ✕"
-                    textSize = 12f
-                    setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.rgb(42, 46, 56))
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    setOnClickListener {
-                        editorPhotos.removeAt(index)
-                        videoEditor()
-                    }
-                }, LinearLayout.LayoutParams(-2, -2).apply {
-                    rightMargin = dp(8)
+                    text = "Media से फोटो क्लिप जोड़ें"
+                    textSize = 13f
+                    setTextColor(Color.rgb(140, 145, 155))
                 })
+            } else {
+                editorPhotos.forEachIndexed { index, uri ->
+                    val name = queryDisplayName(uri) ?: "Clip ${index + 1}"
+                    val clipW = (dp(120) * timelineZoomScale).toInt().coerceAtLeast(dp(80))
+                    clipRow.addView(TextView(this).apply {
+                        text = "🖼 ${index + 1}. ${name.take(12)} (${newsPhotoSeconds}s) ✕"
+                        textSize = 12f
+                        setSingleLine(true)
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.rgb(42, 46, 56))
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        setOnClickListener { editorPhotos.removeAt(index); videoEditor() }
+                    }, LinearLayout.LayoutParams(clipW, -2).apply { rightMargin = dp(8) })
+                }
             }
+            clipScroll.addView(clipRow)
+            tracks.addView(clipScroll)
+
+            tracks.addView(TextView(this).apply {
+                text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
+                textSize = 12f
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.rgb(175, 210, 255))
+                setBackgroundColor(Color.rgb(28, 38, 52))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener { exportEditorVideo() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+            val layerSummary = if (editorOverlayLayers.isEmpty()) "" else " [${editorOverlayLayers.joinToString(", ")}]"
+            tracks.addView(TextView(this).apply {
+                text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(45)}$layerSummary  •  Clear"
+                textSize = 12f
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.rgb(230, 220, 180))
+                setBackgroundColor(Color.rgb(48, 42, 28))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    editorPhotos.clear()
+                    editorOverlayLayers.clear()
+                    editorAudioUri = null
+                    editorAudioName = null
+                    editorText = ""
+                    videoEditor()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        clipScroll.addView(clipRow)
-        tracks.addView(clipScroll)
-
-        tracks.addView(TextView(this).apply {
-            text = "♫ Audio: ${editorAudioName ?: "कोई audio नहीं"}  •  Export MP4"
-            textSize = 12f
-            setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(Color.rgb(175, 210, 255))
-            setBackgroundColor(Color.rgb(28, 38, 52))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener { exportEditorVideo() }
-        }, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(6)
-        })
-
-        tracks.addView(TextView(this).apply {
-            text = "T Text: ${if (editorText.isBlank()) "कोई text नहीं" else editorText.take(60)}  •  Clear"
-            textSize = 12f
-            setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(Color.rgb(230, 220, 180))
-            setBackgroundColor(Color.rgb(48, 42, 28))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener {
-                editorPhotos.clear()
-                editorAudioUri = null
-                editorAudioName = null
-                editorText = ""
-                videoEditor()
-            }
-        }, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(6)
-        })
 
         timelineScroll.addView(tracks)
-        timelineContainer.addView(
-            timelineScroll,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        timelineContainer.addView(timelineScroll, FrameLayout.LayoutParams(-1, -1))
 
         val leftTrackControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1190,71 +1479,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         leftTrackControls.addView(TextView(this).apply {
-            text = "⇅"
-            textSize = 16f
-            setTextColor(Color.GRAY)
-            setPadding(0, dp(6), 0, dp(6))
-        })
-        leftTrackControls.addView(TextView(this).apply {
-            text = "⏮"
+            text = if (timelineCollapsed) "⌄" else "⌃"
             textSize = 16f
             setTextColor(Color.LTGRAY)
             setPadding(0, dp(6), 0, dp(6))
-            setOnClickListener { toast("Start of timeline") }
+            setOnClickListener { timelineCollapsed = !timelineCollapsed; videoEditor() }
         })
         leftTrackControls.addView(TextView(this).apply {
-            text = "⏭"
+            text = "＋"
             textSize = 16f
             setTextColor(Color.LTGRAY)
             setPadding(0, dp(6), 0, dp(6))
-            setOnClickListener { exportEditorVideo() }
+            setOnClickListener {
+                timelineZoomScale = (timelineZoomScale + 0.25f).coerceAtMost(2.0f)
+                videoEditor()
+            }
         })
-        timelineContainer.addView(
-            leftTrackControls,
-            FrameLayout.LayoutParams(dp(44), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
-        )
+        leftTrackControls.addView(TextView(this).apply {
+            text = "－"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener {
+                timelineZoomScale = (timelineZoomScale - 0.25f).coerceAtLeast(0.75f)
+                videoEditor()
+            }
+        })
+        timelineContainer.addView(leftTrackControls, FrameLayout.LayoutParams(dp(44), -1, Gravity.START))
 
         timelineContainer.addView(
             View(this).apply { setBackgroundColor(Color.rgb(255, 58, 66)) },
-            FrameLayout.LayoutParams(dp(2), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL)
+            FrameLayout.LayoutParams(dp(2), -1, Gravity.CENTER_HORIZONTAL)
         )
 
         val totalSec = editorPhotos.size * newsPhotoSeconds
-        timelineContainer.addView(
-            TextView(this).apply {
-                text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(999).toFloat()
-                    setColor(Color.rgb(220, 48, 56))
-                }
-                setPadding(dp(10), dp(2), dp(10), dp(2))
-            },
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = dp(4)
+        timelineContainer.addView(TextView(this).apply {
+            text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.rgb(220, 48, 56))
             }
-        )
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
 
-        timelineContainer.addView(
-            TextView(this).apply {
-                text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(190, 18, 19, 23))
-                setPadding(dp(6), dp(2), dp(12), dp(6))
-            },
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
-            )
-        )
+        timelineContainer.addView(TextView(this).apply {
+            text = String.format(Locale.US, "%02d:%02d.000", totalSec / 60, totalSec % 60)
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.argb(190, 18, 19, 23))
+            setPadding(dp(6), dp(2), dp(12), dp(6))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
 
         root.addView(timelineContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -1264,7 +1541,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (editorPhotos.isEmpty()) { toast("पहले Media से कम से कम एक फोटो चुनें"); return }
         val ratio = editorRatio
         val title = editorProjectName
-        val text = editorText
+        val text = if (editorOverlayLayers.isEmpty()) editorText else "$editorText ${editorOverlayLayers.joinToString(" | ")}".trim()
         val audio = editorAudioUri
         newsPhotoUris.clear()
         newsPhotoUris.addAll(editorPhotos)
@@ -1938,13 +2215,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             editorPhotos.clear()
             data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { editorPhotos.add(it) } }
             if (editorPhotos.isEmpty()) data?.data?.let { editorPhotos.add(it) }
+            editorLastUpdated = "Just now"
             toast("${editorPhotos.size} फोटो क्लिप जोड़ी गईं")
             if (projectImportPending) projectCreate() else videoEditor()
         } else if (requestCode == editorPhotosRequest && projectImportPending) {
             projectImportPending = false
             projectCreate()
         } else if (requestCode == editorAudioRequest && resultCode == RESULT_OK) {
-            data?.data?.let { editorAudioUri = it; editorAudioName = queryDisplayName(it) ?: "Audio selected" }
+            data?.data?.let { editorAudioUri = it; editorAudioName = queryDisplayName(it) ?: "Audio selected"; editorLastUpdated = "Just now" }
             videoEditor()
         } else if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
             data?.data?.let { createGif(it) }
@@ -2172,6 +2450,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         splashHandler.removeCallbacks(splashRunnable)
+        try { audioRecorder?.stop() } catch (_: Exception) {}
+        audioRecorder?.release()
+        audioRecorder = null
         samplePlayer?.release()
         samplePlayer = null
         tts?.stop()
