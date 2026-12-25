@@ -1,6 +1,7 @@
 package com.aistudiopro.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.content.Intent
 import android.graphics.Bitmap
@@ -40,6 +41,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private lateinit var base: LinearLayout
+    private var currentScreen: String = "AI Studio Pro"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val pickImageRequest = 41
@@ -90,6 +92,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setup(title: String) {
+        currentScreen = title
         base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 48, 24, 24)
@@ -1143,6 +1146,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onBackPressed() {
+        when (currentScreen) {
+            "AI Studio Pro" -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Exit AI Studio Pro?")
+                    .setMessage("क्या आप ऐप बंद करना चाहते हैं?")
+                    .setNegativeButton("नहीं", null)
+                    .setPositiveButton("हाँ") { _, _ -> finish() }
+                    .show()
+            }
+            "Video Editor" -> projectCreate()
+            "Create Project" -> home()
+            "Text Layer" -> videoEditor()
+            "MP4 Export हो रहा है..." -> videoEditor()
+            "Export Complete", "Export Error" -> videoEditor()
+            "MP4 वीडियो बनाया जा रहा है..." -> newsVideoMaker()
+            "GIF बनाई जा रही है..." -> gifSettings()
+            "News Video तैयार है!", "वीडियो नहीं बन पाया",
+            "GIF तैयार है!", "GIF नहीं बन पाई" -> home()
+            else -> home()
+        }
     }
 
     override fun onDestroy() {
