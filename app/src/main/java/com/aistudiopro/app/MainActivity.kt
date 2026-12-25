@@ -34,6 +34,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val pickImageRequest = 41
+    private val pickVoiceRequest = 42
+    private var selectedVoiceUri: Uri? = null
+    private var selectedVoiceName: String? = null
+    private var voiceFileLabel: TextView? = null
+    private var cloneMode: String = "Offline"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,14 +123,52 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             button("वापस") { home() }
         }
 
-        label("AI Studio Pro • Version 0.3.0")
+        label("AI Studio Pro • Version 0.4.0")
     }
 
     private fun voiceClone() {
         setup("Voice Clone")
-        label("Voice Clone का AI मॉडल अभी ऐप में शामिल नहीं है।")
-        label("अपनी आवाज़ या अनुमति प्राप्त voice sample के लिए अलग voice-cloning मॉडल जोड़ना होगा।")
+        label("अपनी या अनुमति प्राप्त आवाज़ का sample चुनें।")
+        label("Mode चुनें:")
+        button(if (cloneMode == "Offline") "✓ Offline Mode (फोन पर)" else "Offline Mode (फोन पर)") {
+            cloneMode = "Offline"
+            voiceClone()
+        }
+        button(if (cloneMode == "Online") "✓ Online Mode (इंटरनेट)" else "Online Mode (इंटरनेट)") {
+            cloneMode = "Online"
+            voiceClone()
+        }
+        label("चुना गया मोड: $cloneMode")
+
+        voiceFileLabel = TextView(this).apply {
+            text = selectedVoiceName?.let { "चुनी गई फाइल: $it" } ?: "अभी कोई audio नहीं चुना गया"
+            textSize = 14f
+            setTextColor(Color.rgb(190, 220, 255))
+            setPadding(0, 8, 0, 18)
+        }
+        base.addView(voiceFileLabel)
+        button("🎵 Gallery / Files से Audio चुनें") { pickVoiceAudio() }
+        button("चुना हुआ Audio हटाएँ") {
+            selectedVoiceUri = null
+            selectedVoiceName = null
+            voiceFileLabel?.text = "अभी कोई audio नहीं चुना गया"
+        }
+        label("Supported formats: MP3, WAV, M4A और अन्य audio files।")
+        label("अगला चरण: चुने हुए sample से आवाज़ बनाने के लिए असली voice-cloning model जोड़ना होगा।")
+        label(if (cloneMode == "Offline") "Offline मॉडल फोन में डाउनलोड होकर चलेगा; मॉडल का आकार और फोन की क्षमता इसकी गति तय करेंगे।" else "Online मॉडल के लिए सुरक्षित server/API connection चाहिए; API key ऐप में सीधे नहीं रखेंगे।")
+        button("Voice Clone तैयार करें") {
+            if (selectedVoiceUri == null) toast("पहले अपनी audio recording चुनें")
+            else toast("Audio sample चुना हुआ है। Voice-cloning engine अभी integrate किया जा रहा है।")
+        }
         button("वापस") { home() }
+    }
+
+    private fun pickVoiceAudio() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, pickVoiceRequest)
     }
 
     private fun textToVoice() {
@@ -192,6 +235,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
             data?.data?.let { createGif(it) }
+        } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                selectedVoiceUri = uri
+                val name = queryDisplayName(uri) ?: "Audio file selected"
+                selectedVoiceName = name
+                voiceFileLabel?.text = "चुनी गई फाइल: $name"
+                toast("Audio चुन लिया गया")
+            }
+        }
+    }
+
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
