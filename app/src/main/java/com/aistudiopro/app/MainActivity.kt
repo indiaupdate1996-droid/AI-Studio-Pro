@@ -1094,4 +1094,548 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun argbBitmapToYuv420(bitmap: Bitmap, output
+    private fun argbBitmapToYuv420(bitmap: Bitmap, output: ByteBuffer, width: Int, height: Int) {
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val frameSize = width * height
+        val ySize = frameSize
+        val uvSize = frameSize / 4
+        val yuv = ByteArray(frameSize + 2 * uvSize)
+        var yIndex = 0
+        var uIndex = ySize
+        var vIndex = ySize + uvSize
+
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val c = pixels[row * width + col]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                yuv[yIndex++] = y.coerceIn(0, 255).toByte()
+                if (row % 2 == 0 && col % 2 == 0) {
+                    yuv[uIndex++] = u.coerceIn(0, 255).toByte()
+                    yuv[vIndex++] = v.coerceIn(0, 255).toByte()
+                }
+            }
+        }
+        output.put(yuv)
+    }
+
+    private fun saveMp4ToDownloads(source: File, fileName: String): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("Downloads में वीडियो नहीं बनाया जा सका")
+            try {
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    source.inputStream().use { it.copyTo(output) }
+                } ?: throw Exception("वीडियो सेव नहीं हो पाया")
+                val done = android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, done, null, null)
+                return "Downloads/AI Studio Pro"
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AI Studio Pro")
+            if (!dir.exists() && !dir.mkdirs()) throw Exception("वीडियो फोल्डर नहीं बन पाया")
+            val target = File(dir, fileName)
+            source.copyTo(target, overwrite = true)
+            return target.absolutePath
+        }
+    }
+
+    private fun voiceClone() {
+        setup("Voice Clone")
+        label("अपनी या अनुमति प्राप्त आवाज़ का sample चुनें।")
+        label("Mode चुनें:")
+        button(if (cloneMode == "Offline") "✓ Offline Mode (फोन पर)" else "Offline Mode (फोन पर)") {
+            cloneMode = "Offline"
+            voiceClone()
+        }
+        button(if (cloneMode == "Online") "✓ Online Mode (इंटरनेट)" else "Online Mode (इंटरनेट)") {
+            cloneMode = "Online"
+            voiceClone()
+        }
+        label("चुना गया मोड: $cloneMode")
+        label("⭐ Default News Anchor Voice: आपकी भेजी हुई रिकॉर्डिंग")
+        button("⭐ मेरी Default News Anchor Voice चुनें") { useBundledNewsVoice() }
+        button("▶ Default Voice Sample सुनें") { playBundledNewsVoice() }
+
+        voiceFileLabel = TextView(this).apply {
+            text = selectedVoiceName?.let { "चुनी गई फाइल: $it" } ?: "अभी कोई audio नहीं चुना गया"
+            textSize = 14f
+            setTextColor(Color.rgb(190, 220, 255))
+            setPadding(0, 8, 0, 18)
+        }
+        base.addView(voiceFileLabel)
+        button("🎵 Gallery / Files से Audio चुनें") { pickVoiceAudio() }
+        button("चुना हुआ Audio हटाएँ") {
+            selectedVoiceUri = null
+            selectedVoiceName = null
+            voiceFileLabel?.text = "अभी कोई audio नहीं चुना गया"
+        }
+        label("Supported formats: MP3, WAV, M4A और अन्य audio files।")
+        label("Default sample ऐप में शामिल है और preview किया जा सकता है। यह रिकॉर्डिंग अभी voice-cloning model नहीं है; इससे नया speech generate करने के लिए अलग cloning engine/server जरूरी होगा।")
+        label(if (cloneMode == "Offline") "Offline मॉडल फोन में डाउनलोड होकर चलेगा; मॉडल का आकार और फोन की क्षमता इसकी गति तय करेंगे।" else "Online मॉडल के लिए सुरक्षित server/API connection चाहिए; API key ऐप में सीधे नहीं रखेंगे।")
+        button("चुनी हुई Voice सुनें") {
+            val uri = selectedVoiceUri
+            if (uri == null) toast("पहले voice sample चुनें") else playAudio(uri)
+        }
+        button("Voice Clone तैयार करें") {
+            if (selectedVoiceUri == null) toast("पहले अपनी audio recording चुनें")
+            else toast("Voice sample तैयार है। असली voice cloning के लिए compatible AI engine और सुरक्षित server connection अगला चरण है।")
+        }
+        button("वापस") { home() }
+    }
+
+    private fun useBundledNewsVoice() {
+        try {
+            val out = File(cacheDir, "default_news_anchor.mp3")
+            assets.open("default_news_anchor.mp3").use { input ->
+                FileOutputStream(out).use { output -> input.copyTo(output) }
+            }
+            selectedVoiceUri = Uri.fromFile(out)
+            selectedVoiceName = "My Default News Voice (included sample)"
+            voiceFileLabel?.text = "चुनी गई फाइल: $selectedVoiceName"
+            toast("आपकी Default News Anchor Voice चुन ली गई")
+        } catch (e: Exception) {
+            toast("Default voice sample नहीं खुला: ${e.message}")
+        }
+    }
+
+    private fun playBundledNewsVoice() {
+        try {
+            val afd = assets.openFd("default_news_anchor.mp3")
+            samplePlayer?.release()
+            samplePlayer = MediaPlayer().apply {
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
+                prepare()
+                start()
+            }
+            afd.close()
+        } catch (e: Exception) {
+            toast("Audio preview नहीं चल पाया: ${e.message}")
+        }
+    }
+
+    private fun playAudio(uri: Uri) {
+        try {
+            samplePlayer?.release()
+            samplePlayer = MediaPlayer().apply {
+                setDataSource(this@MainActivity, uri)
+                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
+                prepare()
+                start()
+            }
+        } catch (e: Exception) {
+            toast("Audio नहीं चल पाया: ${e.message}")
+        }
+    }
+
+    private fun pickVoiceAudio() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, pickVoiceRequest)
+    }
+
+    private fun talkingPhoto() {
+        setup("Realistic Talking Photo")
+        label("फोटो और आवाज़ चुनें। असली lip-sync बनाने के लिए AI engine अभी जोड़ना बाकी है।")
+
+        label(talkingPhotoImageName?.let { "फोटो: $it" } ?: "अभी फोटो नहीं चुनी गई")
+        button("🖼 Gallery से Photo चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            startActivityForResult(intent, talkingPhotoImageRequest)
+        }
+
+        label(talkingPhotoAudioName?.let { "Audio: $it" } ?: "अभी audio नहीं चुना गया")
+        button("🎵 Gallery / Files से Audio चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+            }
+            startActivityForResult(intent, talkingPhotoAudioRequest)
+        }
+
+        button("चुनी हुई Photo और Audio हटाएँ") {
+            talkingPhotoImageUri = null
+            talkingPhotoAudioUri = null
+            talkingPhotoImageName = null
+            talkingPhotoAudioName = null
+            talkingPhoto()
+        }
+
+        button("Talking Photo बनाएँ") {
+            if (talkingPhotoImageUri == null) {
+                toast("पहले फोटो चुनें")
+            } else if (talkingPhotoAudioUri == null) {
+                toast("पहले audio चुनें")
+            } else {
+                toast("Photo और audio चुन लिए गए हैं। असली lip-sync AI engine अभी integrate करना बाकी है।")
+            }
+        }
+
+        label("Supported audio: MP3, WAV, M4A और फोन द्वारा समर्थित अन्य formats।")
+        label("नोट: अभी यह स्क्रीन फोटो और audio चुनती है। यह अभी बोलते चेहरे का MP4 नहीं बनाती।")
+        button("वापस") { home() }
+    }
+
+    private fun textToVoice() {
+        setup("Text to Voice")
+        label("अपना टेक्स्ट लिखें:")
+
+        val input = EditText(this).apply {
+            minLines = 5
+            hint = "यहाँ टेक्स्ट लिखें..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(16, 16, 16, 16)
+            setBackgroundColor(Color.rgb(41, 43, 56))
+        }
+        base.addView(input, LinearLayout.LayoutParams(-1, -2))
+
+        button("हिंदी आवाज़ में सुनें") {
+            val text = input.text.toString().trim()
+            if (text.isEmpty()) {
+                toast("पहले टेक्स्ट लिखें")
+            } else if (!ttsReady) {
+                toast("फोन का TTS इंजन तैयार नहीं है")
+            } else {
+                val result = tts?.setLanguage(Locale("hi", "IN"))
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    toast("फोन में हिंदी voice data इंस्टॉल करें")
+                } else {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-hi")
+                }
+            }
+        }
+
+        button("English Voice में सुनें") {
+            val text = input.text.toString().trim()
+            if (text.isEmpty()) {
+                toast("पहले टेक्स्ट लिखें")
+            } else if (!ttsReady) {
+                toast("TTS तैयार नहीं है")
+            } else {
+                val result = tts?.setLanguage(Locale.US)
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    toast("English voice data उपलब्ध नहीं है")
+                } else {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-en")
+                }
+            }
+        }
+
+        button("आवाज़ रोकें") { tts?.stop() }
+        button("वापस") { tts?.stop(); home() }
+    }
+
+    private fun pickImage() {
+        gifSettings()
+    }
+
+    private fun gifSettings() {
+        setup("Image to GIF")
+        label("फोटो चुनकर animated GIF बनाएँ।")
+        label("GIF की अवधि चुनें:")
+        listOf(5, 10, 15).forEach { seconds ->
+            button(if (gifDurationSeconds == seconds) "✓ $seconds सेकंड" else "$seconds सेकंड") {
+                gifDurationSeconds = seconds
+                gifSettings()
+            }
+        }
+        label("GIF Speed:")
+        listOf(0.5f, 1.0f, 1.5f).forEach { speed ->
+            val title = when (speed) {
+                0.5f -> "धीमी (0.5x)"
+                1.0f -> "सामान्य (1x)"
+                else -> "तेज़ (1.5x)"
+            }
+            button(if (gifSpeed == speed) "✓ $title" else title) {
+                gifSpeed = speed
+                gifSettings()
+            }
+        }
+        label("GIF Quality / Size:")
+        listOf(240, 360, 480).forEach { size ->
+            button(if (gifQuality == size) "✓ $size × $size" else "$size × $size") {
+                gifQuality = size
+                gifSettings()
+            }
+        }
+        label("नोट: बड़ी quality और लंबी अवधि में GIF बनने में अधिक समय और स्टोरेज लगेगा।")
+        button("Gallery से फोटो चुनें") {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            startActivityForResult(intent, pickImageRequest)
+        }
+        button("वापस") { home() }
+    }
+
+    @Deprecated("Legacy callback retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == editorPhotosRequest && resultCode == RESULT_OK) {
+            editorPhotos.clear()
+            data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { editorPhotos.add(it) } }
+            if (editorPhotos.isEmpty()) data?.data?.let { editorPhotos.add(it) }
+            toast("${editorPhotos.size} फोटो क्लिप जोड़ी गईं")
+            if (projectImportPending) projectCreate() else videoEditor()
+        } else if (requestCode == editorPhotosRequest && projectImportPending) {
+            projectImportPending = false
+            projectCreate()
+        } else if (requestCode == editorAudioRequest && resultCode == RESULT_OK) {
+            data?.data?.let { editorAudioUri = it; editorAudioName = queryDisplayName(it) ?: "Audio selected" }
+            videoEditor()
+        } else if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
+            data?.data?.let { createGif(it) }
+        } else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
+            newsPhotoUris.clear()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { newsPhotoUris.add(it) }
+            }
+            if (newsPhotoUris.isEmpty()) data?.data?.let { newsPhotoUris.add(it) }
+            toast("${newsPhotoUris.size} फोटो चुनी गईं")
+            newsVideoMaker()
+        } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                selectedVoiceUri = uri
+                val name = queryDisplayName(uri) ?: "Audio file selected"
+                selectedVoiceName = name
+                voiceFileLabel?.text = "चुनी गई फाइल: $name"
+                toast("Audio चुन लिया गया")
+            }
+        } else if (requestCode == talkingPhotoImageRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                talkingPhotoImageUri = uri
+                talkingPhotoImageName = queryDisplayName(uri) ?: "Photo selected"
+                talkingPhoto()
+            }
+        } else if (requestCode == talkingPhotoAudioRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                talkingPhotoAudioUri = uri
+                talkingPhotoAudioName = queryDisplayName(uri) ?: "Audio selected"
+                talkingPhoto()
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun createGif(uri: Uri) {
+        setup("GIF बनाई जा रही है...")
+        label("कृपया ऐप खुला रखें। छोटी फोटो और कम frames से GIF जल्दी बनेगी।")
+
+        Thread {
+            var source: Bitmap? = null
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                } ?: throw Exception("फोटो पढ़ी नहीं जा सकी")
+
+                var sample = 1
+                while (bounds.outWidth / sample > 1200 ||
+                    bounds.outHeight / sample > 1200) {
+                    sample *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+
+                source = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, decodeOptions)
+                } ?: throw Exception("फोटो decode नहीं हुई")
+
+                val width = gifQuality
+                val height = gifQuality
+                val frameCount = gifDurationSeconds * 6
+                val frameDelayMs = (1000f / 6f / gifSpeed).toLong().coerceAtLeast(40L)
+                val outputName = "AIStudio_${System.currentTimeMillis()}.gif"
+                val savedLocation = saveGif(outputName) { outputStream ->
+                    val encoder = GifEncoder(outputStream, width, height, 0)
+                    val options = ImageOptions().setDelay(frameDelayMs, TimeUnit.MILLISECONDS)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+                    for (i in 0 until frameCount) {
+                        val frame = Bitmap.createBitmap(
+                            width, height, Bitmap.Config.ARGB_8888
+                        )
+                        try {
+                            val canvas = Canvas(frame)
+                            canvas.drawColor(Color.BLACK)
+
+                            val progress = i.toFloat() / (frameCount - 1)
+                            val zoom = 1.0f + 0.07f *
+                                (0.5f - 0.5f * kotlin.math.cos(progress * 2.0 * Math.PI).toFloat())
+
+                            val scale = maxOf(
+                                width.toFloat() / source!!.width,
+                                height.toFloat() / source!!.height
+                            ) * zoom
+
+                            val drawWidth = source!!.width * scale
+                            val drawHeight = source!!.height * scale
+                            val left = (width - drawWidth) / 2f
+                            val top = (height - drawHeight) / 2f
+
+                            canvas.drawBitmap(
+                                source!!,
+                                null,
+                                RectF(left, top, left + drawWidth, top + drawHeight),
+                                paint
+                            )
+
+                            val pixels = IntArray(width * height)
+                            frame.getPixels(pixels, 0, width, 0, 0, width, height)
+                            val rgb = Array(height) { y ->
+                                IntArray(width) { x ->
+                                    pixels[y * width + x] and 0x00FFFFFF
+                                }
+                            }
+
+                            encoder.addImage(rgb, options)
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                    encoder.finishEncoding()
+                }
+
+                runOnUiThread {
+                    setup("GIF तैयार है!")
+                    label("फाइल: $outputName")
+                    label("Resolution: $width × $height")
+                    label("Frames: $frameCount | चुनी अवधि: $gifDurationSeconds सेकंड | Speed: ${gifSpeed}x")
+                    label("स्थान: $savedLocation")
+                    button("दूसरी GIF बनाएँ") { gifSettings() }
+                    button("Home") { home() }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    setup("GIF नहीं बन पाई")
+                    label(e.message ?: "अज्ञात त्रुटि")
+                    button("दोबारा कोशिश करें") { pickImage() }
+                    button("Home") { home() }
+                }
+            } finally {
+                source?.recycle()
+            }
+        }.start()
+    }
+
+    private fun saveGif(
+        fileName: String,
+        writeContent: (java.io.OutputStream) -> Unit
+    ): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/gif")
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro"
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val itemUri = contentResolver.insert(collection, values)
+                ?: throw Exception("Downloads में फाइल नहीं बन सकी")
+
+            try {
+                val output = contentResolver.openOutputStream(itemUri)
+                    ?: throw Exception("फाइल में डेटा नहीं लिखा जा सका")
+                output.use { writeContent(it) }
+
+                val completed = android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(itemUri, completed, null, null)
+                return "Downloads/AI Studio Pro"
+            } catch (e: Exception) {
+                contentResolver.delete(itemUri, null, null)
+                throw e
+            }
+        } else {
+            val directory = File(
+                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                "AI Studio Pro"
+            )
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw Exception("फोल्डर नहीं बन सका")
+            }
+            val file = File(directory, fileName)
+            FileOutputStream(file).use { writeContent(it) }
+            return file.absolutePath
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onBackPressed() {
+        when (currentScreen) {
+            "AI Studio Pro" -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Exit AI Studio Pro?")
+                    .setMessage("क्या आप ऐप बंद करना चाहते हैं?")
+                    .setNegativeButton("नहीं", null)
+                    .setPositiveButton("हाँ") { _, _ -> finish() }
+                    .show()
+            }
+            "Video Editor" -> projectCreate()
+            "Create Project" -> home()
+            "Text Layer" -> videoEditor()
+            "MP4 Export हो रहा है..." -> videoEditor()
+            "Export Complete", "Export Error" -> videoEditor()
+            "MP4 वीडियो बनाया जा रहा है..." -> newsVideoMaker()
+            "GIF बनाई जा रही है..." -> gifSettings()
+            "News Video तैयार है!", "वीडियो नहीं बन पाया",
+            "GIF तैयार है!", "GIF नहीं बन पाई" -> home()
+            else -> home()
+        }
+    }
+
+    override fun onDestroy() {
+        splashHandler.removeCallbacks(splashRunnable)
+        samplePlayer?.release()
+        samplePlayer = null
+        tts?.stop()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}
