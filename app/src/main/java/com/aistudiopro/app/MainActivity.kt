@@ -110,6 +110,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val editorTimelineClipViews = mutableListOf<View>()
     private val editorClipDurationsMs = mutableListOf<Long>()
     private var editorPlaybackElapsedBeforeMs: Long = 0L
+    private var editorTimelineSeekRunnable: Runnable? = null
+    private var editorTimelineSeekMs: Long = 0L
     private var editorPlaybackItemStartedAtMs: Long = 0L
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
@@ -1684,13 +1686,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     setTextColor(Color.rgb(160, 166, 176))
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(dp(42), -2))
-                ruler.addView(tick, LinearLayout.LayoutParams(dp(92), dp(28)))
+                val rulerTickWidth = (dp(36) * timelineZoomScale * rulerStep).toInt().coerceAtLeast(dp(40))
+                ruler.addView(tick, LinearLayout.LayoutParams(rulerTickWidth, dp(28)))
             }
             val rulerScroll = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_NEVER
                 addView(ruler)
             }
+            var syncingTimelineScroll = false
             timelineContent.addView(rulerScroll, LinearLayout.LayoutParams(-1, dp(30)).apply {
                 bottomMargin = dp(7)
             })
@@ -1729,22 +1733,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setBackgroundColor(Color.rgb(23, 25, 30))
             }
 
-            val addClip = TextView(this).apply {
-                text = "+\nMedia"
-                textSize = 10f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(5).toFloat()
-                    setColor(Color.rgb(54, 48, 72))
-                    setStroke(dp(1), Color.rgb(102, 88, 132))
-                }
-                setOnClickListener { openInAppMediaPicker() }
-            }
-            clipRow.addView(addClip, LinearLayout.LayoutParams(dp(54), dp(62)).apply {
-                rightMargin = dp(5)
-            })
-
             if (editorPhotos.isEmpty()) {
                 clipRow.addView(TextView(this).apply {
                     text = "Media चुनें"
@@ -1755,7 +1743,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }, LinearLayout.LayoutParams(dp(110), dp(62)))
             } else {
                 editorPhotos.forEachIndexed { index, uri ->
-                    val clipWidth = (dp(142) * timelineZoomScale).toInt().coerceAtLeast(dp(104))
+                    val clipDurationMs = editorClipDuration(uri)
+                    val clipWidth = ((clipDurationMs / 1000f) * dp(36) * timelineZoomScale).toInt().coerceAtLeast(dp(72))
                     val clipFrame = FrameLayout(this).apply {
                         background = android.graphics.drawable.GradientDrawable().apply {
                             cornerRadius = dp(5).toFloat()
@@ -1835,7 +1824,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         setBackgroundColor(Color.argb(180, 0, 0, 0))
                     }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
                     clipFrame.addView(TextView(this).apply {
-                        text = "${index + 1}  •  ${newsPhotoSeconds}s"
+                        text = "${index + 1}  •  ${formatEditorTime(clipDurationMs)}"
                         textSize = 9f
                         setTextColor(Color.WHITE)
                         setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -1848,6 +1837,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             clipScroll.addView(clipRow)
             timelineContent.addView(clipScroll, LinearLayout.LayoutParams(-1, dp(70)))
+
+            // Keep the ruler and the single media lane locked together under the fixed red playhead.
+            clipScroll.setOnScrollChangeListener { _, scrollX, _, _, _ ->
+                if (!syncingTimelineScroll) {
+                    syncingTimelineScroll = true
+                    rulerScroll.scrollTo(scrollX, 0)
+                    syncingTimelineScroll = false
+                    val pxPerSecond = (dp(36) * timelineZoomScale).coerceAtLeast(dp(12).toFloat())
+                    val positionMs = ((scrollX / pxPerSecond) * 1000f).toLong()
+                    scheduleEditorTimelineSeek(positionMs)
+                }
+            }
+            rulerScroll.setOnScrollChangeListener { _, scrollX, _, _, _ ->
+                if (!syncingTimelineScroll) {
+                    syncingTimelineScroll = true
+                    clipScroll.scrollTo(scrollX, 0)
+                    syncingTimelineScroll = false
+                    val pxPerSecond = (dp(36) * timelineZoomScale).coerceAtLeast(dp(12).toFloat())
+                    val positionMs = ((scrollX / pxPerSecond) * 1000f).toLong()
+                    scheduleEditorTimelineSeek(positionMs)
+                }
+            }
+            // At time zero, the first clip sits directly under the playhead.
+            clipScroll.post {
+                val lead = (clipScroll.width / 2).coerceAtLeast(dp(40))
+                clipRow.setPadding(lead, dp(4), clipScroll.width / 2, dp(4))
+                ruler.setPadding(lead, dp(3), clipScroll.width / 2, dp(5))
+                clipScroll.scrollTo(0, 0)
+                rulerScroll.scrollTo(0, 0)
+            }
 
             // Audio and text remain project tools, not separate timeline tracks.
             val infoRow = LinearLayout(this).apply {
@@ -1959,6 +1978,55 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         } catch (_: Exception) { null }
+    }
+
+    private fun scheduleEditorTimelineSeek(positionMs: Long) {
+        if (editorIsPlaying || editorPhotos.isEmpty()) return
+        editorTimelineSeekMs = positionMs.coerceAtLeast(0L)
+        editorTimelineSeekRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        val task = Runnable { seekEditorTimelineTo(editorTimelineSeekMs) }
+        editorTimelineSeekRunnable = task
+        editorPlaybackHandler.postDelayed(task, 90L)
+    }
+
+    private fun seekEditorTimelineTo(positionMs: Long) {
+        if (editorPhotos.isEmpty()) return
+        if (editorClipDurationsMs.size != editorPhotos.size) {
+            editorClipDurationsMs.clear()
+            editorPhotos.forEach { editorClipDurationsMs.add(editorClipDuration(it)) }
+        }
+        val total = editorClipDurationsMs.sum()
+        val target = positionMs.coerceIn(0L, total.coerceAtLeast(0L))
+        var accumulated = 0L
+        var index = 0
+        while (index < editorClipDurationsMs.lastIndex && target >= accumulated + editorClipDurationsMs[index]) {
+            accumulated += editorClipDurationsMs[index]
+            index++
+        }
+        editorPlaybackIndex = index
+        val localMs = (target - accumulated).coerceAtLeast(0L)
+        val uri = editorPhotos[index]
+        val mime = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+        val imageView = editorPlaybackImageView ?: return
+        val videoView = editorPlaybackVideoView ?: return
+        try { videoView.stopPlayback() } catch (_: Exception) {}
+        videoView.visibility = View.GONE
+        imageView.visibility = View.VISIBLE
+        if (mime.startsWith("video/")) {
+            var retriever: android.media.MediaMetadataRetriever? = null
+            try {
+                retriever = android.media.MediaMetadataRetriever()
+                retriever.setDataSource(this, uri)
+                val frame = retriever.getFrameAtTime(localMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (frame != null) imageView.setImageBitmap(frame)
+            } catch (_: Exception) {
+            } finally {
+                try { retriever?.release() } catch (_: Exception) {}
+            }
+        } else {
+            decodeEditorPreview(uri)?.let { imageView.setImageBitmap(it) }
+        }
+        updateEditorPlaybackUi(index, localMs)
     }
 
     private fun previewEditorItem(index: Int) {
@@ -2131,6 +2199,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun stopEditorPlayback() {
         editorIsPlaying = false
+        editorTimelineSeekRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        editorTimelineSeekRunnable = null
         editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
         editorPlaybackRunnable = null
         try { editorPlaybackVideoView?.stopPlayback() } catch (_: Exception) {}
