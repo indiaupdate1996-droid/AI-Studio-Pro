@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -105,6 +106,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         splashScreen()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+
+        // Rebuild the editor layout for the new screen size/orientation.
+        // Project name, ratio, selected media, audio and text remain in the
+        // Activity fields and are therefore preserved.
+        if (currentScreen == "Video Editor") {
+            videoEditor()
+        }
     }
 
     private fun splashScreen() {
