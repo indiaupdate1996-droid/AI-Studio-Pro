@@ -1,3 +1,4 @@
+
 package com.aistudiopro.app
 
 import android.app.Activity
@@ -108,13 +109,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun splashScreen() {
         currentScreen = "Splash"
+
+        // Premium dark neon splash. Only this screen is changed; app navigation
+        // and the existing splash-to-home timer remain intact.
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(255, 66, 61))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.rgb(4, 10, 30),
+                    Color.rgb(5, 5, 18),
+                    Color.rgb(12, 8, 35)
+                )
+            )
         }
 
-        val centerBox = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            setPadding(dp(22), dp(24), dp(22), dp(24))
+        }
+
+        val logoFrame = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(0, 190, 255), Color.rgb(190, 35, 255), Color.rgb(255, 90, 145))
+            ).apply {
+                cornerRadius = dp(34).toFloat()
+            }
+            elevation = dp(16).toFloat()
+        }
+
+        val logoInner = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(30).toFloat()
+                setColor(Color.rgb(12, 10, 32))
+            }
         }
 
         val logoResId = resources.getIdentifier("app_logo", "drawable", packageName)
@@ -123,49 +152,156 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setImageResource(logoResId)
                 adjustViewBounds = true
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.WHITE)
-                }
-                setPadding(24, 24, 24, 24)
+                setPadding(dp(18), dp(18), dp(18), dp(18))
             }
-            centerBox.addView(logoView, LinearLayout.LayoutParams(260, 260))
+            logoInner.addView(
+                logoView,
+                FrameLayout.LayoutParams(-1, -1).apply {
+                    setMargins(dp(8), dp(8), dp(8), dp(8))
+                }
+            )
         } else {
-            val fallbackBadge = TextView(this).apply {
-                text = "AI"
-                textSize = 42f
-                setTextColor(Color.rgb(255, 66, 61))
+            logoInner.addView(TextView(this).apply {
+                text = "▶"
+                textSize = 72f
                 gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }, FrameLayout.LayoutParams(-1, -1))
+            logoInner.addView(TextView(this).apply {
+                text = "AI"
+                textSize = 23f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        logoFrame.addView(
+            logoInner,
+            FrameLayout.LayoutParams(-1, -1).apply {
+                setMargins(dp(5), dp(5), dp(5), dp(5))
+            }
+        )
+        content.addView(
+            logoFrame,
+            LinearLayout.LayoutParams(dp(172), dp(172)).apply {
+                bottomMargin = dp(28)
+            }
+        )
+
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        titleRow.addView(TextView(this).apply {
+            text = "AI Studio"
+            textSize = 34f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD_ITALIC)
+        })
+        titleRow.addView(TextView(this).apply {
+            text = " Pro "
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD_ITALIC)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(255, 65, 125), Color.rgb(125, 45, 255))
+            ).apply {
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+        })
+        content.addView(titleRow)
+
+        content.addView(TextView(this).apply {
+            text = "Create  •  Edit  •  Generate  •  Publish"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(235, 232, 250))
+            setPadding(0, dp(14), 0, dp(18))
+        })
+
+        val accentLine = View(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.TRANSPARENT, Color.rgb(190, 55, 255), Color.rgb(30, 180, 255), Color.TRANSPARENT)
+            ).apply { cornerRadius = dp(4).toFloat() }
+        }
+        content.addView(accentLine, LinearLayout.LayoutParams(dp(250), dp(3)).apply {
+            bottomMargin = dp(30)
+        })
+
+        val featureRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        listOf("▶", "▧", "♫", "T", "✦", "AI").forEach { symbol ->
+            val tile = TextView(this).apply {
+                text = symbol
+                textSize = if (symbol == "AI") 17f else 23f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.WHITE)
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(45, 80, 90, 180))
+                    setStroke(dp(1), Color.rgb(112, 72, 190))
                 }
             }
-            centerBox.addView(fallbackBadge, LinearLayout.LayoutParams(240, 240))
+            featureRow.addView(tile, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                leftMargin = dp(5)
+                rightMargin = dp(5)
+            })
+        }
+        content.addView(featureRow, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(54)
+        })
+
+        val spinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(185, 90, 255))
+        }
+        content.addView(spinner, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            bottomMargin = dp(10)
+        })
+
+        content.addView(TextView(this).apply {
+            text = "Loading..."
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        })
+
+        val bottomFilm = TextView(this).apply {
+            text = "▰  ▰  ▰  ▰  ▰  ▰  ▰  ▰  ▰"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(100, 65, 180))
+            alpha = 0.75f
         }
 
         root.addView(
-            centerBox,
+            content,
             FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER
             )
         )
-
-        val spinner = ProgressBar(this).apply {
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-        }
         root.addView(
-            spinner,
-            FrameLayout.LayoutParams(110, 110, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = 160
+            bottomFilm,
+            FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(8)
             }
         )
 
+        window.statusBarColor = Color.rgb(4, 10, 30)
+        window.navigationBarColor = Color.rgb(4, 6, 18)
         setContentView(root)
         splashHandler.removeCallbacks(splashRunnable)
-        splashHandler.postDelayed(splashRunnable, 1500L)
+        splashHandler.postDelayed(splashRunnable, 2200L)
     }
 
     override fun onInit(status: Int) {
