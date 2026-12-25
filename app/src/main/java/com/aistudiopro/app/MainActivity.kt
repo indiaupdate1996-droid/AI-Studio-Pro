@@ -214,8 +214,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         splashHandler.removeCallbacks(splashRunnable)
         currentScreen = "AI Studio Pro"
 
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
         val root = android.widget.RelativeLayout(this).apply {
             setBackgroundColor(Color.rgb(11, 12, 14))
+            fitsSystemWindows = true
         }
 
         // Top bar
@@ -223,26 +227,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 84, 36, 20)
+            setPadding(dp(16), dp(28), dp(16), dp(10))
         }
         topBar.addView(TextView(this).apply {
             text = "👑"
-            textSize = 24f
+            textSize = 22f
         })
-        val spacer = View(this)
-        topBar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
-        val iconConfigs = listOf(
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val topActions = listOf(
             "▶" to { newsVideoMaker() },
             "?" to { toast("AI Studio Pro v0.6.0 — Create New से वीडियो बनाएं") },
             "📢" to { voiceClone() },
             "⚙" to { textToVoice() }
         )
-        iconConfigs.forEach { (sym, action) ->
+        topActions.forEach { (sym, action) ->
             topBar.addView(TextView(this).apply {
                 text = sym
-                textSize = 20f
+                textSize = 19f
                 setTextColor(Color.WHITE)
-                setPadding(24, 8, 12, 8)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(6), dp(6), dp(6))
                 setOnClickListener { action() }
             })
         }
@@ -256,12 +260,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Bottom 5-tab navigation (purane sab functions yahin connected hain)
+        // Bottom 5-tab bar (phone nav bar ke upar safe padding ke saath)
         val bottomNav = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.rgb(17, 19, 23))
-            setPadding(0, 16, 0, 24)
+            setPadding(0, dp(8), 0, dp(36))
         }
         data class NavTab(val icon: String, val label: String, val active: Boolean, val action: () -> Unit)
         val tabs = listOf(
@@ -273,8 +278,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         setImageResource(logo)
                         adjustViewBounds = true
                         scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(0, 0, 0, 12)
-                    }, LinearLayout.LayoutParams(-1, 210))
+                        setPadding(0, 0, 0, dp(12))
+                    }, LinearLayout.LayoutParams(-1, dp(120)))
                 }
                 label("आपका AI Creation Studio • Version 0.6.0")
                 button("🎬 Professional Video Editor") { projectCreate() }
@@ -291,7 +296,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 button("Create Screen पर वापस") { home() }
             },
             NavTab("∞", "Mix", false) { pickImage() },
-            NavTab("⊕", "Create", true) { home() },
+            NavTab("⊕", "Create", true) { projectCreate() },
             NavTab("🔔", "Inbox", false) { talkingPhoto() },
             NavTab("👤", "Me", false) { voiceClone() }
         )
@@ -299,12 +304,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, dp(4))
                 setOnClickListener { tab.action() }
             }
             val color = if (tab.active) Color.WHITE else Color.rgb(126, 132, 144)
             item.addView(TextView(this).apply {
                 text = tab.icon
-                textSize = 20f
+                textSize = 18f
                 setTextColor(color)
                 gravity = Gravity.CENTER
             })
@@ -313,6 +319,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 textSize = 11f
                 setTextColor(color)
                 gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
             })
             bottomNav.addView(item, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -326,7 +333,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Create New card (top-middle)
+        // Create New card (center aligned)
         val createCard = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.VERTICAL
@@ -335,13 +342,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.rgb(255, 62, 60), Color.rgb(255, 106, 38))
             ).apply {
-                cornerRadius = 36f
+                cornerRadius = dp(14).toFloat()
             }
             setOnClickListener { projectCreate() }
         }
         val plusCircle = TextView(this).apply {
             text = "+"
-            textSize = 24f
+            textSize = 22f
             setTextColor(Color.rgb(255, 66, 61))
             gravity = Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -349,33 +356,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setColor(Color.WHITE)
             }
         }
-        createCard.addView(plusCircle, LinearLayout.LayoutParams(76, 76).apply { bottomMargin = 14 })
+        createCard.addView(plusCircle, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            bottomMargin = dp(8)
+        })
         createCard.addView(TextView(this).apply {
             text = "Create New"
-            textSize = 18f
+            textSize = 16f
             setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
         root.addView(
             createCard,
             android.widget.RelativeLayout.LayoutParams(
                 android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                250
+                dp(104)
             ).apply {
                 addRule(android.widget.RelativeLayout.BELOW, topBar.id)
-                leftMargin = 36
-                rightMargin = 36
-                topMargin = 20
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                topMargin = dp(12)
             }
         )
 
-        // Empty-state prompt in center
+        // Empty-state message
         val emptyHint = TextView(this).apply {
             text = "Tap 'Create New' button to start\ncreating!"
-            textSize = 16f
+            textSize = 15f
             setTextColor(Color.rgb(209, 213, 219))
             gravity = Gravity.CENTER
-            setLineSpacing(8f, 1.15f)
+            setLineSpacing(dp(4).toFloat(), 1.15f)
         }
         root.addView(
             emptyHint,
@@ -383,7 +393,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT,
                 android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                addRule(android.widget.RelativeLayout.CENTER_IN_PARENT)
+                addRule(android.widget.RelativeLayout.ABOVE, bottomNav.id)
+                addRule(android.widget.RelativeLayout.BELOW, createCard.id)
+                addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL)
             }
         )
 
