@@ -214,7 +214,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(16, 14, 16, 14)
             setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(95, 95, 95)))
         }
-        base.addView(nameInput, LinearLayout.LayoutParams(-1, 58))
+        base.addView(nameInput, LinearLayout.LayoutParams(-1, -2).apply {
+            height = 64
+        })
 
         val gap = TextView(this).apply { text = "" }
         base.addView(gap, LinearLayout.LayoutParams(1, 42))
@@ -274,8 +276,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             label("ये सेटिंग्स मौजूदा MP4 export प्रक्रिया के अनुसार लागू होंगी।")
         }
 
-        val spacer = TextView(this).apply { text = "" }
-        base.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+        // Keep Create in the scroll content; weighted spacers inside a
+        // wrap-content ScrollView child can push this button out of view.
         val createButton = Button(this).apply {
             text = "Create"
             textSize = 20f
@@ -295,8 +297,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val createParams = LinearLayout.LayoutParams(-1, 64).apply {
             leftMargin = 24
             rightMargin = 24
-            topMargin = 14
-            bottomMargin = 18
+            topMargin = 24
+            bottomMargin = 28
         }
         base.addView(createButton, createParams)
     }
