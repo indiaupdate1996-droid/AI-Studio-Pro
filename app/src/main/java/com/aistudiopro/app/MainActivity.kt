@@ -1,4 +1,5 @@
 
+
 package com.aistudiopro.app
 
 import android.app.Activity
@@ -38,6 +39,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.VideoView
 import android.widget.Toast
 import com.squareup.gifencoder.GifEncoder
 import com.squareup.gifencoder.ImageOptions
@@ -97,6 +99,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var photoDisplayMode: String = "Auto"
     private var defaultPhotoDurationSec: Float = 4.5f
     private var editorText: String = ""
+    private val editorPlaybackHandler = Handler(Looper.getMainLooper())
+    private var editorIsPlaying: Boolean = false
+    private var editorPlaybackIndex: Int = 0
+    private var editorPlaybackRunnable: Runnable? = null
+    private var editorPlaybackVideoView: VideoView? = null
+    private var editorPlaybackImageView: ImageView? = null
+    private var editorPlaybackButton: TextView? = null
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
 
@@ -1516,7 +1525,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
         }
+        val previewVideo = VideoView(this).apply { visibility = View.GONE }
         previewBox.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        previewBox.addView(previewVideo, FrameLayout.LayoutParams(-1, -1))
+        editorPlaybackImageView = preview
+        editorPlaybackVideoView = previewVideo
         val badgeText = if (editorPhotos.isEmpty()) {
             "$editorProjectName • $editorRatio • Media चुनें"
         } else {
@@ -1615,8 +1628,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(Color.rgb(58, 60, 66))
             }
+            text = if (editorIsPlaying) "Ⅱ" else "▶"
+            editorPlaybackButton = this
             setOnClickListener {
-                editorAudioUri?.let { playAudio(it) } ?: toast("पहले Audio चुनें या Export MP4 दबाएँ")
+                toggleEditorPlayback(preview, previewVideo, this)
             }
         }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END))
         topSection.addView(rightDock, LinearLayout.LayoutParams(dp(196), dp(212)))
@@ -1910,6 +1925,107 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         root.addView(timelineContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    private fun decodeEditorPreview(uri: Uri): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val targetW = 1280
+            val targetH = 720
+            var sample = 1
+            while (bounds.outWidth / sample > targetW * 2 || bounds.outHeight / sample > targetH * 2) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        } catch (_: Exception) { null }
+    }
+
+    private fun toggleEditorPlayback(imageView: ImageView, videoView: VideoView, button: TextView) {
+        if (editorPhotos.isEmpty()) {
+            toast("पहले Media से फोटो या वीडियो जोड़ें")
+            return
+        }
+        if (editorIsPlaying) {
+            editorIsPlaying = false
+            editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+            try { if (videoView.isPlaying) videoView.pause() } catch (_: Exception) {}
+            button.text = "▶"
+            return
+        }
+        editorIsPlaying = true
+        button.text = "Ⅱ"
+        if (editorPlaybackIndex >= editorPhotos.size) editorPlaybackIndex = 0
+        val currentUri = editorPhotos.getOrNull(editorPlaybackIndex)
+        val currentMime = try { currentUri?.let { contentResolver.getType(it) }.orEmpty() } catch (_: Exception) { "" }
+        if (currentMime.startsWith("video/") && videoView.visibility == View.VISIBLE) {
+            try { videoView.start() } catch (_: Exception) {
+                playEditorItem(editorPlaybackIndex, imageView, videoView, button)
+            }
+        } else {
+            playEditorItem(editorPlaybackIndex, imageView, videoView, button)
+        }
+    }
+
+    private fun playEditorItem(index: Int, imageView: ImageView, videoView: VideoView, button: TextView) {
+        if (!editorIsPlaying) return
+        if (index >= editorPhotos.size) {
+            editorIsPlaying = false
+            editorPlaybackIndex = 0
+            button.text = "▶"
+            videoView.visibility = View.GONE
+            imageView.visibility = View.VISIBLE
+            return
+        }
+        editorPlaybackIndex = index
+        val uri = editorPhotos[index]
+        val mime = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+        editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        if (mime.startsWith("video/")) {
+            imageView.visibility = View.GONE
+            videoView.visibility = View.VISIBLE
+            try {
+                videoView.setOnPreparedListener { player ->
+                    player.isLooping = false
+                    if (editorIsPlaying) videoView.start()
+                }
+                videoView.setOnCompletionListener {
+                    if (editorIsPlaying) playEditorItem(index + 1, imageView, videoView, button)
+                }
+                videoView.setOnErrorListener { _, what, extra ->
+                    toast("यह वीडियो Preview नहीं हो पाया ($what/$extra)")
+                    if (editorIsPlaying) playEditorItem(index + 1, imageView, videoView, button)
+                    true
+                }
+                videoView.setVideoURI(uri)
+            } catch (e: Exception) {
+                toast("वीडियो नहीं चल पाया: ${e.message ?: "Unknown error"}")
+                playEditorItem(index + 1, imageView, videoView, button)
+            }
+        } else {
+            try { videoView.stopPlayback() } catch (_: Exception) {}
+            videoView.visibility = View.GONE
+            imageView.visibility = View.VISIBLE
+            val bitmap = decodeEditorPreview(uri)
+            if (bitmap != null) imageView.setImageBitmap(bitmap) else {
+                toast("फोटो Preview नहीं हो पाई")
+            }
+            val next = Runnable {
+                if (editorIsPlaying) playEditorItem(index + 1, imageView, videoView, button)
+            }
+            editorPlaybackRunnable = next
+            editorPlaybackHandler.postDelayed(next, newsPhotoSeconds.coerceAtLeast(1) * 1000L)
+        }
+    }
+
+    private fun stopEditorPlayback() {
+        editorIsPlaying = false
+        editorPlaybackRunnable?.let { editorPlaybackHandler.removeCallbacks(it) }
+        editorPlaybackRunnable = null
+        try { editorPlaybackVideoView?.stopPlayback() } catch (_: Exception) {}
+        editorPlaybackVideoView = null
+        editorPlaybackImageView = null
+        editorPlaybackButton = null
+        editorPlaybackIndex = 0
     }
 
     private fun exportEditorVideo() {
@@ -2824,6 +2940,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        stopEditorPlayback()
+        editorPlaybackHandler.removeCallbacksAndMessages(null)
         splashHandler.removeCallbacks(splashRunnable)
         try { audioRecorder?.stop() } catch (_: Exception) {}
         audioRecorder?.release()
