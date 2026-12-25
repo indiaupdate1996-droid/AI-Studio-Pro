@@ -39,6 +39,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var selectedVoiceName: String? = null
     private var voiceFileLabel: TextView? = null
     private var cloneMode: String = "Offline"
+    private var gifDurationSeconds: Int = 5
+    private var gifSpeed: Float = 1.0f
+    private var gifQuality: Int = 240
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -224,10 +227,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun pickImage() {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "image/*"
+        gifSettings()
+    }
+
+    private fun gifSettings() {
+        setup("Image to GIF")
+        label("फोटो चुनकर animated GIF बनाएँ।")
+        label("GIF की अवधि चुनें:")
+        listOf(5, 10, 15).forEach { seconds ->
+            button(if (gifDurationSeconds == seconds) "✓ $seconds सेकंड" else "$seconds सेकंड") {
+                gifDurationSeconds = seconds
+                gifSettings()
+            }
         }
-        startActivityForResult(intent, pickImageRequest)
+        label("GIF Speed:")
+        listOf(0.5f, 1.0f, 1.5f).forEach { speed ->
+            val title = when (speed) {
+                0.5f -> "धीमी (0.5x)"
+                1.0f -> "सामान्य (1x)"
+                else -> "तेज़ (1.5x)"
+            }
+            button(if (gifSpeed == speed) "✓ $title" else title) {
+                gifSpeed = speed
+                gifSettings()
+            }
+        }
+        label("GIF Quality / Size:")
+        listOf(240, 360, 480).forEach { size ->
+            button(if (gifQuality == size) "✓ $size × $size" else "$size × $size") {
+                gifQuality = size
+                gifSettings()
+            }
+        }
+        label("नोट: बड़ी quality और लंबी अवधि में GIF बनने में अधिक समय और स्टोरेज लगेगा।")
+        button("Gallery से फोटो चुनें") {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            startActivityForResult(intent, pickImageRequest)
+        }
+        button("वापस") { home() }
     }
 
     @Deprecated("Legacy callback retained for compatibility")
@@ -287,13 +324,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     BitmapFactory.decodeStream(it, null, decodeOptions)
                 } ?: throw Exception("फोटो decode नहीं हुई")
 
-                val width = 240
-                val height = 240
-                val frameCount = 10
+                val width = gifQuality
+                val height = gifQuality
+                // Six frames per second keeps the GIF reasonably light on phones.
+                val frameCount = gifDurationSeconds * 6
+                val frameDelayMs = (1000f / 6f / gifSpeed).toLong().coerceAtLeast(40L)
                 val outputName = "AIStudio_${System.currentTimeMillis()}.gif"
                 val savedLocation = saveGif(outputName) { outputStream ->
                     val encoder = GifEncoder(outputStream, width, height, 0)
-                    val options = ImageOptions().setDelay(80, TimeUnit.MILLISECONDS)
+                    val options = ImageOptions().setDelay(frameDelayMs, TimeUnit.MILLISECONDS)
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
                     for (i in 0 until frameCount) {
@@ -345,10 +384,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     setup("GIF तैयार है!")
                     label("फाइल: $outputName")
-                    label("Resolution: 240 × 240")
-                    label("Frames: $frameCount")
+                    label("Resolution: $width × $height")
+                    label("Frames: $frameCount | चुनी अवधि: $gifDurationSeconds सेकंड | Speed: ${gifSpeed}x")
                     label("स्थान: $savedLocation")
-                    button("GIF फिर से बनाएं") { pickImage() }
+                    button("दूसरी GIF बनाएँ") { gifSettings() }
                     button("Home") { home() }
                 }
             } catch (e: Exception) {
