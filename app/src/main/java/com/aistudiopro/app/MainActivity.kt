@@ -1045,6 +1045,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     }
                                 } catch (_: Exception) {
                                 }
+                            } else if (item.kind == "Video") {
+                                // Show an actual frame from the selected video instead of a blank tile.
+                                var retriever: android.media.MediaMetadataRetriever? = null
+                                try {
+                                    retriever = android.media.MediaMetadataRetriever()
+                                    retriever.setDataSource(this@MainActivity, item.uri)
+                                    val frame = retriever.getFrameAtTime(
+                                        1_000_000L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                    ) ?: retriever.getFrameAtTime(
+                                        0L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                    )
+                                    if (frame != null) setImageBitmap(frame)
+                                } catch (_: Exception) {
+                                    // Keep the video tile usable even if its thumbnail cannot be decoded.
+                                } finally {
+                                    try { retriever?.release() } catch (_: Exception) { }
+                                }
                             }
                         }
                         cell.addView(thumb, FrameLayout.LayoutParams(-1, -1))
