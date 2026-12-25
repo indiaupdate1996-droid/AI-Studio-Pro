@@ -3,6 +3,8 @@ package com.aistudiopro.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -26,8 +28,10 @@ import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -44,6 +48,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentScreen: String = "AI Studio Pro"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val splashHandler = Handler(Looper.getMainLooper())
+    private val splashRunnable = Runnable {
+        if (!isFinishing && currentScreen == "Splash") {
+            home()
+        }
+    }
     private val pickImageRequest = 41
     private val pickVoiceRequest = 42
     private val talkingPhotoImageRequest = 43
@@ -79,7 +89,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
-        home()
+        splashScreen()
+    }
+
+    private fun splashScreen() {
+        currentScreen = "Splash"
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(255, 66, 61))
+        }
+
+        val centerBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+
+        val badge = TextView(this).apply {
+            text = "K"
+            textSize = 46f
+            setTextColor(Color.rgb(255, 66, 61))
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+        }
+        centerBox.addView(badge, LinearLayout.LayoutParams(240, 240))
+
+        root.addView(
+            centerBox,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+
+        val spinner = ProgressBar(this).apply {
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        }
+        root.addView(
+            spinner,
+            FrameLayout.LayoutParams(110, 110, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = 160
+            }
+        )
+
+        setContentView(root)
+        splashHandler.removeCallbacks(splashRunnable)
+        splashHandler.postDelayed(splashRunnable, 1500L)
     }
 
     override fun onInit(status: Int) {
@@ -94,6 +151,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setup(title: String) {
+        splashHandler.removeCallbacks(splashRunnable)
         currentScreen = title
         base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -276,8 +334,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             label("ये सेटिंग्स मौजूदा MP4 export प्रक्रिया के अनुसार लागू होंगी।")
         }
 
-        // Keep Create in the scroll content; weighted spacers inside a
-        // wrap-content ScrollView child can push this button out of view.
         val createButton = Button(this).apply {
             text = "Create"
             textSize = 20f
@@ -603,7 +659,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         var trackIndex = -1
         val bufferInfo = MediaCodec.BufferInfo()
         val frameDurationUs = 1_000_000L / fps
-        val totalFrames = newsPhotoUris.size * newsPhotoSeconds * fps
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -667,7 +722,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         frame.recycle()
 
-                        drainEncoder(encoder, bufferInfo, muxer) { index ->
+                        drainEncoder(encoder, bufferInfo, muxer, muxerStarted, trackIndex) { index ->
                             if (!muxerStarted) {
                                 trackIndex = muxer!!.addTrack(index)
                                 muxer!!.start()
@@ -693,17 +748,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
-                            trackIndex = muxer.addTrack(encoder.outputFormat)
-                            muxer.start()
+                            trackIndex = muxer!!.addTrack(encoder.outputFormat)
+                            muxer!!.start()
                             muxerStarted = true
                         }
                     }
                     outIndex >= 0 -> {
                         val encoded = encoder.getOutputBuffer(outIndex)
-                        if (encoded != null && bufferInfo.size > 0 && muxerStarted) {
+                        if (encoded != null && bufferInfo.size > 0 && muxerStarted && trackIndex >= 0) {
                             encoded.position(bufferInfo.offset)
                             encoded.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                            muxer!!.writeSampleData(trackIndex, encoded, bufferInfo)
                         }
                         encoder.releaseOutputBuffer(outIndex, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
@@ -723,6 +778,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         encoder: MediaCodec,
         info: MediaCodec.BufferInfo,
         muxer: MediaMuxer?,
+        muxerStarted: Boolean,
+        trackIndex: Int,
         onFormat: (MediaFormat) -> Unit
     ) {
         while (true) {
@@ -732,11 +789,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormat(encoder.outputFormat)
                 index >= 0 -> {
                     val buffer = encoder.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0 && muxer != null) {
+                    if (buffer != null && info.size > 0 && muxer != null && muxerStarted && trackIndex >= 0) {
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
-                        // The muxer is started by the format-change callback before samples arrive.
-                        try { muxer.writeSampleData(0, buffer, info) } catch (_: Exception) {}
+                        try { muxer.writeSampleData(trackIndex, buffer, info) } catch (_: Exception) {}
                     }
                     encoder.releaseOutputBuffer(index, false)
                 }
@@ -1133,7 +1189,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                 val width = gifQuality
                 val height = gifQuality
-                // Six frames per second keeps the GIF reasonably light on phones.
                 val frameCount = gifDurationSeconds * 6
                 val frameDelayMs = (1000f / 6f / gifSpeed).toLong().coerceAtLeast(40L)
                 val outputName = "AIStudio_${System.currentTimeMillis()}.gif"
@@ -1150,7 +1205,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val canvas = Canvas(frame)
                             canvas.drawColor(Color.BLACK)
 
-                            // Smooth, gentle zoom-in and zoom-out movement.
                             val progress = i.toFloat() / (frameCount - 1)
                             val zoom = 1.0f + 0.07f *
                                 (0.5f - 0.5f * kotlin.math.cos(progress * 2.0 * Math.PI).toFloat())
@@ -1285,6 +1339,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        splashHandler.removeCallbacks(splashRunnable)
         samplePlayer?.release()
         samplePlayer = null
         tts?.stop()
