@@ -1,27 +1,39 @@
-
 package com.aistudiopro.app
 
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
-import android.widget.*
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.squareup.gifencoder.GifEncoder
+import com.squareup.gifencoder.ImageOptions
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import com.squareup.gifencoder.GifEncoder
-import com.squareup.gifencoder.ImageOptions
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private lateinit var base: LinearLayout
     private var tts: TextToSpeech? = null
-    private var ready = false
-    private val PICK_IMAGE = 41
+    private var ttsReady = false
+    private val pickImageRequest = 41
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,44 +42,56 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        ready = status == TextToSpeech.SUCCESS
-        if (ready) tts?.language = Locale("hi", "IN")
+        ttsReady = status == TextToSpeech.SUCCESS
+        if (ttsReady) {
+            val result = tts?.setLanguage(Locale("hi", "IN"))
+            if (result == TextToSpeech.LANG_MISSING_DATA ||
+                result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                runOnUiThread { toast("फोन में हिंदी voice data उपलब्ध नहीं है।") }
+            }
+        }
     }
 
     private fun setup(title: String) {
         base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
-            setBackgroundColor(0xFF10111B.toInt())
+            setPadding(24, 30, 24, 24)
+            setBackgroundColor(Color.rgb(16, 17, 27))
         }
 
         base.addView(TextView(this).apply {
             text = title
             textSize = 25f
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, 0, 0, 22)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, 20)
         })
 
         setContentView(ScrollView(this).apply {
+            isFillViewport = true
             addView(base)
         })
     }
 
-    private fun label(s: String) {
+    private fun label(message: String) {
         base.addView(TextView(this).apply {
-            text = s
+            text = message
             textSize = 16f
-            setTextColor(0xFFE7E7F2.toInt())
+            setTextColor(Color.rgb(231, 231, 242))
             setPadding(0, 8, 0, 14)
         })
     }
 
-    private fun button(s: String, action: () -> Unit) {
+    private fun button(title: String, action: () -> Unit) {
         base.addView(Button(this).apply {
-            text = s
+            text = title
             isAllCaps = false
+            textSize = 16f
             setOnClickListener { action() }
-        }, LinearLayout.LayoutParams(-1, -2).apply {
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
             bottomMargin = 12
         })
     }
@@ -79,23 +103,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         button("🎙 Voice Clone") { voiceClone() }
         button("🔊 Text to Voice") { textToVoice() }
         button("🖼 Image to GIF") { pickImage() }
+
         button("🎭 Realistic Talking Photo") {
-            setup("Talking Photo")
-            label("फोटो को आवाज के साथ बोलता हुआ बनाने का AI मॉड्यूल अगले चरण में जुड़ेगा।")
-            button("वापस") { home() }
-        }
-        button("🎬 Cinematic Image Video") {
-            setup("Cinematic Video")
-            label("फोटो से वास्तविक सिनेमैटिक वीडियो बनाने का मॉड्यूल अगले चरण में जुड़ेगा।")
+            setup("Realistic Talking Photo")
+            label("यह फीचर अभी तैयार नहीं है। असली talking photo के लिए चेहरे की lip-sync animation वाला AI मॉडल या ऑनलाइन सेवा जोड़नी होगी।")
+            label("अभी इस बटन से कोई नकली वीडियो नहीं बनाया जाएगा।")
             button("वापस") { home() }
         }
 
-        label("AI Studio Pro • Version 0.2.0")
+        button("🎬 Cinematic Image Video") {
+            setup("Cinematic Image Video")
+            label("यह फीचर अभी तैयार नहीं है। असली MP4 cinematic video के लिए image-to-video AI मॉडल या ऑनलाइन सेवा जोड़नी होगी।")
+            label("मौजूदा GIF फीचर केवल फोटो पर हल्का zoom animation बनाता है; यह असली AI video नहीं है।")
+            button("वापस") { home() }
+        }
+
+        label("AI Studio Pro • Version 0.3.0")
     }
 
     private fun voiceClone() {
         setup("Voice Clone")
-        label("अपनी आवाज की सुरक्षित क्लोनिंग के लिए On-device AI मॉडल अगले चरण में जोड़ा जाएगा।")
+        label("Voice Clone का AI मॉडल अभी ऐप में शामिल नहीं है।")
+        label("अपनी आवाज़ या अनुमति प्राप्त voice sample के लिए अलग voice-cloning मॉडल जोड़ना होगा।")
         button("वापस") { home() }
     }
 
@@ -106,33 +135,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val input = EditText(this).apply {
             minLines = 5
             hint = "यहाँ टेक्स्ट लिखें..."
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
             setPadding(16, 16, 16, 16)
-            setBackgroundColor(0xFF292B38.toInt())
+            setBackgroundColor(Color.rgb(41, 43, 56))
         }
-
         base.addView(input, LinearLayout.LayoutParams(-1, -2))
 
-        button("हिंदी आवाज में सुनें") {
+        button("हिंदी आवाज़ में सुनें") {
             val text = input.text.toString().trim()
             if (text.isEmpty()) {
                 toast("पहले टेक्स्ट लिखें")
-            } else if (ready) {
-                tts?.language = Locale("hi", "IN")
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hi")
-            } else toast("TTS तैयार नहीं है")
-        }
-
-        button("English Voice") {
-            val text = input.text.toString().trim()
-            if (text.isNotEmpty() && ready) {
-                tts?.language = Locale.US
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "en")
+            } else if (!ttsReady) {
+                toast("फोन का TTS इंजन तैयार नहीं है")
+            } else {
+                val result = tts?.setLanguage(Locale("hi", "IN"))
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    toast("फोन में हिंदी voice data इंस्टॉल करें")
+                } else {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-hi")
+                }
             }
         }
 
-        button("आवाज रोकें") { tts?.stop() }
+        button("English Voice में सुनें") {
+            val text = input.text.toString().trim()
+            if (text.isEmpty()) {
+                toast("पहले टेक्स्ट लिखें")
+            } else if (!ttsReady) {
+                toast("TTS तैयार नहीं है")
+            } else {
+                val result = tts?.setLanguage(Locale.US)
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    toast("English voice data उपलब्ध नहीं है")
+                } else {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aistudio-en")
+                }
+            }
+        }
+
+        button("आवाज़ रोकें") { tts?.stop() }
         button("वापस") { tts?.stop(); home() }
     }
 
@@ -140,115 +184,170 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "image/*"
         }
-        startActivityForResult(intent, PICK_IMAGE)
+        startActivityForResult(intent, pickImageRequest)
     }
 
-    @Deprecated("Legacy callback")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
+    @Deprecated("Legacy callback retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK) {
+        if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
             data?.data?.let { createGif(it) }
         }
     }
 
     private fun createGif(uri: Uri) {
-        label("GIF बनाई जा रही है...")
+        setup("GIF बनाई जा रही है...")
+        label("कृपया ऐप खुला रखें। छोटी फोटो और कम frames से GIF जल्दी बनेगी।")
 
         Thread {
+            var source: Bitmap? = null
             try {
-                val source = contentResolver.openInputStream(uri).use {
-                    BitmapFactory.decodeStream(it)
-                } ?: throw Exception("फोटो नहीं खुली")
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                } ?: throw Exception("फोटो पढ़ी नहीं जा सकी")
 
-                val w = 320
-                val h = 320
+                var sample = 1
+                while (bounds.outWidth / sample > 1200 ||
+                    bounds.outHeight / sample > 1200) {
+                    sample *= 2
+                }
 
-                val output = File(
-                    File(getExternalFilesDir(null), "GIF"),
-                    "AIStudio_${System.currentTimeMillis()}.gif"
-                )
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
 
-                output.parentFile?.mkdirs()
+                source = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, decodeOptions)
+                } ?: throw Exception("फोटो decode नहीं हुई")
 
-                FileOutputStream(output).use { stream ->
-                    val encoder = GifEncoder(stream, w, h, 0)
-                    val options = ImageOptions().setDelay(12, TimeUnit.MILLISECONDS)
-
+                val width = 240
+                val height = 240
+                val frameCount = 10
+                val outputName = "AIStudio_${System.currentTimeMillis()}.gif"
+                val savedLocation = saveGif(outputName) { outputStream ->
+                    val encoder = GifEncoder(outputStream, width, height, 0)
+                    val options = ImageOptions().setDelay(80, TimeUnit.MILLISECONDS)
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-                    for (i in 0 until 12) {
+                    for (i in 0 until frameCount) {
                         val frame = Bitmap.createBitmap(
-                            w, h, Bitmap.Config.ARGB_8888
+                            width, height, Bitmap.Config.ARGB_8888
                         )
+                        try {
+                            val canvas = Canvas(frame)
+                            canvas.drawColor(Color.BLACK)
 
-                        val canvas = Canvas(frame)
-                        canvas.drawColor(Color.BLACK)
+                            // Smooth, gentle zoom-in and zoom-out movement.
+                            val progress = i.toFloat() / (frameCount - 1)
+                            val zoom = 1.0f + 0.07f *
+                                (0.5f - 0.5f * kotlin.math.cos(progress * 2.0 * Math.PI).toFloat())
 
-                        val zoom = 1.0f + (i % 6) * 0.025f
-                        val scale = maxOf(
-                            w.toFloat() / source.width,
-                            h.toFloat() / source.height
-                        ) * zoom
+                            val scale = maxOf(
+                                width.toFloat() / source!!.width,
+                                height.toFloat() / source!!.height
+                            ) * zoom
 
-                        val dw = source.width * scale
-                        val dh = source.height * scale
-                        val left = (w - dw) / 2f
-                        val top = (h - dh) / 2f
+                            val drawWidth = source!!.width * scale
+                            val drawHeight = source!!.height * scale
+                            val left = (width - drawWidth) / 2f
+                            val top = (height - drawHeight) / 2f
 
-                        canvas.drawBitmap(
-                            source,
-                            null,
-                            RectF(left, top, left + dw, top + dh),
-                            paint
-                        )
+                            canvas.drawBitmap(
+                                source!!,
+                                null,
+                                RectF(left, top, left + drawWidth, top + drawHeight),
+                                paint
+                            )
 
-                        val pixels = IntArray(w * h)
-                        frame.getPixels(pixels, 0, w, 0, 0, w, h)
-
-                        val rgb = Array(h) { y ->
-                            IntArray(w) { x ->
-                                pixels[y * w + x] and 0x00FFFFFF
+                            val pixels = IntArray(width * height)
+                            frame.getPixels(pixels, 0, width, 0, 0, width, height)
+                            val rgb = Array(height) { y ->
+                                IntArray(width) { x ->
+                                    pixels[y * width + x] and 0x00FFFFFF
+                                }
                             }
+
+                            encoder.addImage(rgb, options)
+                        } finally {
+                            frame.recycle()
                         }
-
-                        encoder.addImage(rgb, options)
-                        frame.recycle()
                     }
-
                     encoder.finishEncoding()
                 }
 
-                source.recycle()
-
                 runOnUiThread {
-                    Toast.makeText(
-                        this,
-                        "GIF बन गई: ${output.name}",
-                        Toast.LENGTH_LONG
-                    ).show()
-
                     setup("GIF तैयार है!")
-                    label("फाइल: ${output.name}")
-                    label("स्थान: Android/data/com.aistudiopro.app/files/GIF")
-                    button("फिर से GIF बनाएं") { pickImage() }
+                    label("फाइल: $outputName")
+                    label("Resolution: 240 × 240")
+                    label("Frames: $frameCount")
+                    label("स्थान: $savedLocation")
+                    button("GIF फिर से बनाएं") { pickImage() }
                     button("Home") { home() }
                 }
-
             } catch (e: Exception) {
                 runOnUiThread {
-                    toast("GIF नहीं बनी: ${e.message}")
+                    setup("GIF नहीं बन पाई")
+                    label(e.message ?: "अज्ञात त्रुटि")
+                    button("दोबारा कोशिश करें") { pickImage() }
+                    button("Home") { home() }
                 }
+            } finally {
+                source?.recycle()
             }
         }.start()
     }
 
-    private fun toast(s: String) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun saveGif(
+        fileName: String,
+        writeContent: (java.io.OutputStream) -> Unit
+    ): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/gif")
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/AI Studio Pro"
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val itemUri = contentResolver.insert(collection, values)
+                ?: throw Exception("Downloads में फाइल नहीं बन सकी")
+
+            try {
+                val output = contentResolver.openOutputStream(itemUri)
+                    ?: throw Exception("फाइल में डेटा नहीं लिखा जा सका")
+                output.use { writeContent(it) }
+
+                val completed = android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(itemUri, completed, null, null)
+                return "Downloads/AI Studio Pro"
+            } catch (e: Exception) {
+                contentResolver.delete(itemUri, null, null)
+                throw e
+            }
+        } else {
+            val directory = File(
+                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                "AI Studio Pro"
+            )
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw Exception("फोल्डर नहीं बन सका")
+            }
+            val file = File(directory, fileName)
+            FileOutputStream(file).use { writeContent(it) }
+            return file.absolutePath
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     override fun onDestroy() {
