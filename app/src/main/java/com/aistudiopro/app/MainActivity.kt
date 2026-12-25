@@ -13,7 +13,6 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.media.MediaPlayer
 import android.view.View
 import java.nio.ByteBuffer
 import android.net.Uri
@@ -45,6 +44,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val talkingPhotoImageRequest = 43
     private val talkingPhotoAudioRequest = 44
     private val newsPhotosRequest = 45
+    private val editorMediaRequest = 46
+    private val editorAudioRequest = 47
+    private val editorMediaUris = mutableListOf<Uri>()
+    private var editorAudioUri: Uri? = null
+    private var editorLayerText: String = ""
+    private var currentScreen: String = "AI Studio Pro"
+    private var lastBackPressed: Long = 0L
     private val newsPhotoUris = mutableListOf<Uri>()
     private var newsPhotoSeconds: Int = 4
     private var newsRatio: String = "9:16"
@@ -60,7 +66,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var gifDurationSeconds: Int = 5
     private var gifSpeed: Float = 1.0f
     private var gifQuality: Int = 240
-    private var samplePlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +85,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setup(title: String) {
+        currentScreen = title
         base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 30, 24, 24)
@@ -125,8 +131,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun home() {
         setup("AI Studio Pro")
-        label("आपका Creation Studio • Version 0.5.0")
-        label("News Anchor Voice Library में आपकी चुनी हुई डिफॉल्ट रिकॉर्डिंग शामिल है।")
+        label("आपका Offline Creation Studio")
 
         button("🎙 Voice Clone") { voiceClone() }
         button("🔊 Text to Voice") { textToVoice() }
@@ -135,6 +140,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         button("🎭 Realistic Talking Photo") { talkingPhoto() }
 
         button("📰 News Video Maker") { newsVideoMaker() }
+        button("🎬 Professional Video Editor") { videoEditor() }
 
         button("🎬 Cinematic Image Video") {
             setup("Cinematic Image Video")
@@ -144,6 +150,128 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         label("AI Studio Pro • Version 0.5.0")
+    }
+
+
+    // Starter editing workspace: media selection, text layer, audio selection and export
+    // to the existing photo-montage MP4 renderer.
+    private fun videoEditor() {
+        setup("Video Editor")
+        base.setPadding(14, 14, 14, 14)
+        label("PROJECT  •  Untitled video")
+
+        val preview = TextView(this).apply {
+            text = if (editorMediaUris.isEmpty()) "▶\n\nवीडियो Preview\n\nMedia से फोटो चुनें" else "▶\n\n${editorMediaUris.size} मीडिया क्लिप\n\n${editorLayerText.ifBlank { "AI Studio Pro" }}"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.BLACK)
+            minHeight = 250
+            setPadding(12, 28, 12, 28)
+        }
+        base.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 12 })
+
+        val tools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun tool(title: String, action: () -> Unit) {
+            tools.addView(Button(this).apply {
+                text = title
+                isAllCaps = false
+                textSize = 12f
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = 3 })
+        }
+        tool("▣ Media") { pickEditorMedia() }
+        tool("▱ Layer") { addEditorTextLayer() }
+        tool("♫ Audio") { pickEditorAudio() }
+        tool("● REC") { toast("रिकॉर्डिंग सुविधा अगले अपडेट में जोड़ी जाएगी।") }
+        tool("✦ AI") { toast("AI tools अगली अपडेट में जोड़े जाएँगे।") }
+        base.addView(tools)
+
+        label("TIMELINE  •  ${editorMediaUris.size} क्लिप")
+        val timeline = TextView(this).apply {
+            text = if (editorMediaUris.isEmpty()) "──────────────  +  ──────────────\nअभी कोई क्लिप नहीं" else editorMediaUris.mapIndexed { i, _ -> "[ CLIP ${i + 1} ]" }.joinToString("  ━━━  ") + "\n\nAudio: " + if (editorAudioUri == null) "नहीं जोड़ा" else "चुना गया"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(35, 36, 43))
+            setPadding(12, 20, 12, 20)
+        }
+        base.addView(timeline, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
+        label("Preview editor में मीडिया और टेक्स्ट की तैयारी कर सकते हैं। Export अभी फोटो-मोंटाज MP4 बनाता है; चुना हुआ audio अभी MP4 में mix नहीं होता।")
+        button("▶  Export MP4 (Photo Montage)") {
+            if (editorMediaUris.isEmpty()) {
+                toast("पहले Media से कम से कम एक फोटो चुनें")
+            } else {
+                newsPhotoUris.clear()
+                newsPhotoUris.addAll(editorMediaUris)
+                val headline = editorLayerText.ifBlank { "India Update" }
+                val script = editorLayerText.ifBlank { "India Update News" }
+                renderNewsMp4(script, headline)
+            }
+        }
+        button("क्लिप और प्रोजेक्ट साफ करें") {
+            editorMediaUris.clear()
+            editorAudioUri = null
+            editorLayerText = ""
+            videoEditor()
+        }
+        button("वापस") { home() }
+    }
+
+    private fun pickEditorMedia() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        startActivityForResult(intent, editorMediaRequest)
+    }
+
+    private fun pickEditorAudio() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, editorAudioRequest)
+    }
+
+    private fun addEditorTextLayer() {
+        val input = EditText(this).apply {
+            hint = "वीडियो पर दिखाने वाला टेक्स्ट लिखें"
+            setText(editorLayerText)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Text Layer")
+            .setView(input)
+            .setNegativeButton("रद्द", null)
+            .setPositiveButton("जोड़ें") { _, _ ->
+                editorLayerText = input.text.toString().trim()
+                videoEditor()
+            }
+            .show()
+    }
+
+    @Deprecated("System back handling for Android compatibility")
+    override fun onBackPressed() {
+        if (currentScreen != "AI Studio Pro") {
+            if (currentScreen == "MP4 वीडियो बनाया जा रहा है...") {
+                toast("वीडियो बन रहा है। कृपया पूरा होने दें।")
+            } else {
+                home()
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressed < 2000L) {
+            super.onBackPressed()
+        } else {
+            lastBackPressed = now
+            toast("ऐप बंद करने के लिए Back दोबारा दबाएँ")
+        }
     }
 
     private fun newsVideoMaker() {
@@ -499,9 +627,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             voiceClone()
         }
         label("चुना गया मोड: $cloneMode")
-        label("⭐ Default News Anchor Voice: आपकी भेजी हुई रिकॉर्डिंग")
-        button("⭐ मेरी Default News Anchor Voice चुनें") { useBundledNewsVoice() }
-        button("▶ Default Voice Sample सुनें") { playBundledNewsVoice() }
 
         voiceFileLabel = TextView(this).apply {
             text = selectedVoiceName?.let { "चुनी गई फाइल: $it" } ?: "अभी कोई audio नहीं चुना गया"
@@ -517,63 +642,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             voiceFileLabel?.text = "अभी कोई audio नहीं चुना गया"
         }
         label("Supported formats: MP3, WAV, M4A और अन्य audio files।")
-        label("Default sample ऐप में शामिल है और preview किया जा सकता है। यह रिकॉर्डिंग अभी voice-cloning model नहीं है; इससे नया speech generate करने के लिए अलग cloning engine/server जरूरी होगा।")
+        label("अगला चरण: चुने हुए sample से आवाज़ बनाने के लिए असली voice-cloning model जोड़ना होगा।")
         label(if (cloneMode == "Offline") "Offline मॉडल फोन में डाउनलोड होकर चलेगा; मॉडल का आकार और फोन की क्षमता इसकी गति तय करेंगे।" else "Online मॉडल के लिए सुरक्षित server/API connection चाहिए; API key ऐप में सीधे नहीं रखेंगे।")
-        button("चुनी हुई Voice सुनें") {
-            val uri = selectedVoiceUri
-            if (uri == null) toast("पहले voice sample चुनें") else playAudio(uri)
-        }
         button("Voice Clone तैयार करें") {
             if (selectedVoiceUri == null) toast("पहले अपनी audio recording चुनें")
-            else toast("Voice sample तैयार है। असली voice cloning के लिए compatible AI engine और सुरक्षित server connection अगला चरण है।")
+            else toast("Audio sample चुना हुआ है। Voice-cloning engine अभी integrate किया जा रहा है।")
         }
         button("वापस") { home() }
-    }
-
-
-    private fun useBundledNewsVoice() {
-        try {
-            val out = File(cacheDir, "default_news_anchor.mp3")
-            assets.open("default_news_anchor.mp3").use { input ->
-                FileOutputStream(out).use { output -> input.copyTo(output) }
-            }
-            selectedVoiceUri = Uri.fromFile(out)
-            selectedVoiceName = "My Default News Voice (included sample)"
-            voiceFileLabel?.text = "चुनी गई फाइल: $selectedVoiceName"
-            toast("आपकी Default News Anchor Voice चुन ली गई")
-        } catch (e: Exception) {
-            toast("Default voice sample नहीं खुला: ${e.message}")
-        }
-    }
-
-    private fun playBundledNewsVoice() {
-        try {
-            val afd = assets.openFd("default_news_anchor.mp3")
-            samplePlayer?.release()
-            samplePlayer = MediaPlayer().apply {
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
-                prepare()
-                start()
-            }
-            afd.close()
-        } catch (e: Exception) {
-            toast("Audio preview नहीं चल पाया: ${e.message}")
-        }
-    }
-
-    private fun playAudio(uri: Uri) {
-        try {
-            samplePlayer?.release()
-            samplePlayer = MediaPlayer().apply {
-                setDataSource(this@MainActivity, uri)
-                setOnCompletionListener { it.release(); if (samplePlayer === it) samplePlayer = null }
-                prepare()
-                start()
-            }
-        } catch (e: Exception) {
-            toast("Audio नहीं चल पाया: ${e.message}")
-        }
     }
 
     private fun pickVoiceAudio() {
@@ -735,6 +810,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (newsPhotoUris.isEmpty()) data?.data?.let { newsPhotoUris.add(it) }
             toast("${newsPhotoUris.size} फोटो चुनी गईं")
             newsVideoMaker()
+        } else if (requestCode == editorMediaRequest && resultCode == RESULT_OK) {
+            editorMediaUris.clear()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { editorMediaUris.add(it) }
+            }
+            if (editorMediaUris.isEmpty()) data?.data?.let { editorMediaUris.add(it) }
+            toast("${editorMediaUris.size} फोटो क्लिप जोड़ी गईं")
+            videoEditor()
+        } else if (requestCode == editorAudioRequest && resultCode == RESULT_OK) {
+            editorAudioUri = data?.data
+            toast("Audio चुना गया। अभी export में audio mixing उपलब्ध नहीं है।")
+            videoEditor()
         } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
             data?.data?.let { uri ->
                 selectedVoiceUri = uri
@@ -755,6 +842,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 talkingPhotoAudioName = queryDisplayName(uri) ?: "Audio selected"
                 talkingPhoto()
             }
+        }
+        else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
+            newsPhotoUris.clear()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    newsPhotoUris.add(clip.getItemAt(i).uri)
+                }
+            } ?: data?.data?.let { newsPhotoUris.add(it) }
+            toast("${newsPhotoUris.size} फोटो चुनी गईं")
+            newsVideoMaker()
         }
     }
 
@@ -930,8 +1027,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        samplePlayer?.release()
-        samplePlayer = null
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
