@@ -22,6 +22,7 @@ import android.media.MediaMuxer
 import android.media.MediaPlayer
 import android.media.MediaExtractor
 import android.media.MediaRecorder
+import android.media.MediaMetadataRetriever
 import android.view.View
 import java.nio.ByteBuffer
 import android.net.Uri
@@ -2420,11 +2421,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 val outputName = "AIStudio_News_${System.currentTimeMillis()}.mp4"
                 val outputFile = File(cacheDir, outputName)
-                renderSilentMp4(outputFile, width, height, script, headline)
 
-                // Offline Hindi narration using the phone's installed TTS engine.
+                // Offline Hindi narration first, so the visual timeline can match its duration.
                 val narrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.wav")
                 synthesizeHindiNarration(script, narrationFile)
+                val narrationDurationMs = getMediaDurationMs(narrationFile)
+                renderSilentMp4(outputFile, width, height, script, headline, narrationDurationMs)
                 val narratedOutput = File(cacheDir, "with_audio_$outputName")
                 muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
                 val saved = saveMp4ToDownloads(narratedOutput, outputName)
@@ -2494,6 +2496,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!latch.await(10, TimeUnit.MINUTES)) throw Exception("Voiceover बनाने में समय समाप्त हो गया")
         if (synthesisError != null || !target.exists() || target.length() == 0L) {
             throw Exception(synthesisError ?: "Voiceover ऑडियो फाइल नहीं बनी")
+        }
+    }
+
+    private fun getMediaDurationMs(file: File): Long {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val value = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            if (value <= 0L) throw Exception("Voiceover की अवधि नहीं पढ़ी जा सकी")
+            return value
+        } finally {
+            retriever.release()
         }
     }
 
@@ -2568,7 +2583,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         width: Int,
         height: Int,
         script: String,
-        headline: String
+        headline: String,
+        targetDurationMs: Long
     ) {
         val mime = "video/avc"
         val fps = 24
@@ -2604,13 +2620,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
             var frameIndex = 0
-            for (photoUri in newsPhotoUris) {
+            val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
+            val framesPerPhoto = totalFrames / newsPhotoUris.size
+            var remainingFrames = totalFrames
+            val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
+            for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
                 val bitmap = contentResolver.openInputStream(photoUri)?.use {
                     BitmapFactory.decodeStream(it)
                 } ?: throw Exception("एक फोटो पढ़ी नहीं जा सकी")
 
                 try {
-                    val photoFrames = newsPhotoSeconds * fps
+                    val photoFrames = if (photoPosition == newsPhotoUris.lastIndex) {
+                        remainingFrames
+                    } else {
+                        minOf(framesPerPhoto, remainingFrames)
+                    }
+                    remainingFrames -= photoFrames
                     for (localFrame in 0 until photoFrames) {
                         val progress = localFrame.toFloat() / photoFrames.coerceAtLeast(1)
                         val zoom = 1.0f + 0.06f * progress
@@ -2638,6 +2663,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             textSize = (width * 0.026f).coerceAtLeast(20f)
                         }
                         canvas.drawText(scriptLine, width * 0.04f, height - bandHeight * 0.22f, smallPaint)
+
+                        // Animated breaking-news ticker at the bottom of every frame.
+                        val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
+                        val tickerTop = height - tickerHeight
+                        val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
+                        canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
+                        val tickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.BLACK
+                            textSize = (width * 0.027f).coerceAtLeast(22f)
+                            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                        }
+                        val tickerWidth = tickerPaint.measureText(tickerText)
+                        val elapsedSeconds = frameIndex.toFloat() / fps
+                        val tickerX = width - ((elapsedSeconds * width * 0.22f) % (tickerWidth + width))
+                        canvas.save()
+                        canvas.clipRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat())
+                        canvas.drawText(tickerText, tickerX, height - tickerHeight * 0.28f, tickerPaint)
+                        canvas.drawText(tickerText, tickerX + tickerWidth + width * 0.35f,
+                            height - tickerHeight * 0.28f, tickerPaint)
+                        canvas.restore()
 
                         val inputIndex = encoder.dequeueInputBuffer(10_000)
                         if (inputIndex >= 0) {
