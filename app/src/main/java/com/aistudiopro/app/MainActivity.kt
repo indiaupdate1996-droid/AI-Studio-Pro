@@ -29,6 +29,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -47,6 +48,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
@@ -2420,14 +2422,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val outputFile = File(cacheDir, outputName)
                 renderSilentMp4(outputFile, width, height, script, headline)
 
-                val saved = saveMp4ToDownloads(outputFile, outputName)
+                // Offline Hindi narration using the phone's installed TTS engine.
+                val narrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.wav")
+                synthesizeHindiNarration(script, narrationFile)
+                val narratedOutput = File(cacheDir, "with_audio_$outputName")
+                muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
+                val saved = saveMp4ToDownloads(narratedOutput, outputName)
+                outputFile.delete()
+                narrationFile.delete()
+                narratedOutput.delete()
                 runOnUiThread {
                     setup("News Video तैयार है!")
                     label("फाइल: $outputName")
                     label("Resolution: ${width} × ${height}")
                     label("Photos: ${newsPhotoUris.size} | हर फोटो: $newsPhotoSeconds सेकंड")
                     label("स्थान: $saved")
-                    label("नोट: यह MP4 अभी बिना voiceover के है। हिंदी narration और audio mixing अगला चरण है।")
+                    label("हिंदी voiceover फोन के उपलब्ध TTS इंजन से जोड़ा गया है।")
                     button("दूसरा वीडियो बनाएँ") { newsVideoMaker() }
                     button("Home") { home() }
                 }
@@ -2440,6 +2450,117 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }.start()
+    }
+
+    private fun synthesizeHindiNarration(text: String, target: File) {
+        if (!ttsReady || tts == null) throw Exception("फोन का TTS इंजन तैयार नहीं है")
+        val latch = CountDownLatch(1)
+        var synthesisError: String? = null
+        val utteranceId = "news_${System.currentTimeMillis()}"
+        runOnUiThread {
+            val engine = tts
+            if (engine == null) {
+                synthesisError = "TTS इंजन उपलब्ध नहीं है"
+                latch.countDown()
+            } else {
+                engine.setLanguage(Locale("hi", "IN"))
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        if (id == utteranceId) latch.countDown()
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        if (id == utteranceId) {
+                            synthesisError = "हिंदी आवाज़ तैयार नहीं हो सकी"
+                            latch.countDown()
+                        }
+                    }
+                    override fun onError(id: String?, errorCode: Int) {
+                        if (id == utteranceId) {
+                            synthesisError = "TTS त्रुटि: $errorCode"
+                            latch.countDown()
+                        }
+                    }
+                })
+                val params = Bundle()
+                val result = engine.synthesizeToFile(text, params, target, utteranceId)
+                if (result != TextToSpeech.SUCCESS) {
+                    synthesisError = "फोन का TTS इस टेक्स्ट को ऑडियो में नहीं बदल पाया"
+                    latch.countDown()
+                }
+            }
+        }
+        if (!latch.await(10, TimeUnit.MINUTES)) throw Exception("Voiceover बनाने में समय समाप्त हो गया")
+        if (synthesisError != null || !target.exists() || target.length() == 0L) {
+            throw Exception(synthesisError ?: "Voiceover ऑडियो फाइल नहीं बनी")
+        }
+    }
+
+    private fun muxNarrationIntoVideo(videoFile: File, audioFile: File, outputFile: File) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            var videoSourceTrack = -1
+            var audioSourceTrack = -1
+            var videoFormat: MediaFormat? = null
+            var audioFormat: MediaFormat? = null
+
+            for (i in 0 until videoExtractor.trackCount) {
+                val f = videoExtractor.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                    videoSourceTrack = i
+                    videoFormat = f
+                    break
+                }
+            }
+            for (i in 0 until audioExtractor.trackCount) {
+                val f = audioExtractor.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    audioSourceTrack = i
+                    audioFormat = f
+                    break
+                }
+            }
+            if (videoSourceTrack < 0) throw Exception("तैयार वीडियो ट्रैक नहीं मिला")
+            if (audioSourceTrack < 0) throw Exception("फोन के TTS से audio track नहीं मिला")
+
+            videoExtractor.selectTrack(videoSourceTrack)
+            audioExtractor.selectTrack(audioSourceTrack)
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outVideoTrack = muxer.addTrack(videoFormat!!)
+            val outAudioTrack = muxer.addTrack(audioFormat!!)
+            muxer.start()
+
+            val maxBuffer = 4 * 1024 * 1024
+            val buffer = ByteBuffer.allocate(maxBuffer)
+            val info = MediaCodec.BufferInfo()
+
+            fun copyTrack(extractor: MediaExtractor, outputTrack: Int) {
+                while (true) {
+                    buffer.clear()
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    if (size > maxBuffer) throw Exception("ऑडियो/वीडियो sample buffer बहुत बड़ा है")
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                    info.flags = extractor.sampleFlags
+                    muxer!!.writeSampleData(outputTrack, buffer, info)
+                    extractor.advance()
+                }
+            }
+            copyTrack(videoExtractor, outVideoTrack)
+            copyTrack(audioExtractor, outAudioTrack)
+        } finally {
+            try { muxer?.stop() } catch (_: Exception) {}
+            muxer?.release()
+            videoExtractor.release()
+            audioExtractor.release()
+        }
     }
 
     private fun renderSilentMp4(
