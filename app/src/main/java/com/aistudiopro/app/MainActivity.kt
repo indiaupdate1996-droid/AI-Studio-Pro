@@ -1548,7 +1548,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else {
             "$editorProjectName • $editorRatio • ${editorPhotos.size} clips • ${newsPhotoSeconds}s"
         }
-        // Keep the preview clean, like the KineMaster editing screen.
+        previewBox.addView(TextView(this).apply {
+            text = badgeText
+            textSize = 11f
+            setTextColor(Color.rgb(220, 224, 232))
+            setBackgroundColor(Color.argb(145, 0, 0, 0))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(8); topMargin = dp(8)
+        })
         topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
         // Right wheel dock
@@ -1690,9 +1698,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 addView(ruler)
             }
             var syncingTimelineScroll = false
-            rulerScroll.visibility = View.GONE
             timelineContent.addView(rulerScroll, LinearLayout.LayoutParams(-1, dp(30)).apply {
-                bottomMargin = dp(0)
+                bottomMargin = dp(7)
             })
 
             // One continuous lane: photos and videos stay together.
@@ -1888,9 +1895,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setPadding(dp(8), 0, 0, 0)
                 setOnClickListener { openLayerWheel() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            infoRow.visibility = View.GONE
             timelineContent.addView(infoRow, LinearLayout.LayoutParams(-1, dp(30)).apply {
-                topMargin = dp(0)
+                topMargin = dp(5)
             })
         }
 
@@ -1904,34 +1910,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         leftTrackControls.addView(TextView(this).apply {
-            text = if (timelineCollapsed) "⌄" else "⇅"
-            textSize = 18f
-            setTextColor(Color.rgb(170, 176, 188))
-            setPadding(0, dp(10), 0, dp(12))
+            text = if (timelineCollapsed) "⌄" else "⌃"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(6), 0, dp(6))
             setOnClickListener { timelineCollapsed = !timelineCollapsed; videoEditor() }
         })
         leftTrackControls.addView(TextView(this).apply {
-            text = "◀|"
-            textSize = 17f
-            setTextColor(Color.rgb(170, 176, 188))
-            setPadding(0, dp(12), 0, dp(12))
+            text = "＋"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(6), 0, dp(6))
             setOnClickListener {
-                if (editorPhotos.isNotEmpty()) {
-                    editorPlaybackIndex = (editorPlaybackIndex - 1).coerceAtLeast(0)
-                    previewEditorItem(editorPlaybackIndex)
-                }
+                timelineZoomScale = (timelineZoomScale + 0.25f).coerceAtMost(2.0f)
+                videoEditor()
             }
         })
         leftTrackControls.addView(TextView(this).apply {
-            text = "|▶"
-            textSize = 17f
-            setTextColor(Color.rgb(170, 176, 188))
-            setPadding(0, dp(12), 0, dp(12))
+            text = "－"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(6), 0, dp(6))
             setOnClickListener {
-                if (editorPhotos.isNotEmpty()) {
-                    editorPlaybackIndex = (editorPlaybackIndex + 1).coerceAtMost(editorPhotos.lastIndex)
-                    previewEditorItem(editorPlaybackIndex)
-                }
+                timelineZoomScale = (timelineZoomScale - 0.25f).coerceAtLeast(0.75f)
+                videoEditor()
             }
         })
         timelineContainer.addView(leftTrackControls, FrameLayout.LayoutParams(dp(44), -1, Gravity.START))
@@ -2317,7 +2319,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun newsVideoMaker() {
         setup("News Video Maker")
         label("India Update के लिए फोटो और हिंदी स्क्रिप्ट से MP4 न्यूज़ वीडियो बनाएँ।")
-        label("चुनी गई फोटो: ${newsPhotoUris.size}")
+        label("चुने/खोजे गए दृश्य: ${newsPhotoUris.size}")
 
         button("🖼 एक साथ कई फोटो चुनें") {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -2386,6 +2388,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        button("🔎 Smart Media Finder: गैलरी से दृश्य खोजें") {
+            val script = scriptInput.text.toString().trim()
+            if (script.isEmpty()) {
+                toast("पहले न्यूज़ स्क्रिप्ट पेस्ट करें")
+            } else {
+                val scenes = NewsScriptPlanner.createScenes(script)
+                if (scenes.isEmpty()) {
+                    toast("स्क्रिप्ट से दृश्य नहीं बन पाए")
+                } else {
+                    findGalleryMediaForScenes(scenes)
+                }
+            }
+        }
+
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
         label("यह संस्करण फोटो, हल्का zoom, हेडलाइन और स्क्रिप्ट टेक्स्ट के साथ MP4 बनाएगा। अभी वीडियो में आवाज़ शामिल नहीं है।")
 
@@ -2405,6 +2421,165 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         button("वापस") { home() }
+    }
+
+
+    /**
+     * Finds local gallery media for each dynamically planned scene.
+     * Uses on-device filename/title keyword matching (no cloud upload).
+     * Images and GIFs are used directly; videos contribute a representative frame.
+     */
+    private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
+        setup("Smart Media Finder")
+        label("गैलरी स्कैन हो रही है। फोटो, GIF और वीडियो के नाम/विवरण से दृश्यों का मिलान किया जा रहा है।")
+        val progress = ProgressBar(this)
+        base.addView(progress, LinearLayout.LayoutParams(-1, -2))
+        Thread {
+            val found = mutableListOf<Uri>()
+            val details = mutableListOf<String>()
+            try {
+                val collection = MediaStore.Files.getContentUri("external")
+                val projection = arrayOf(
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.MIME_TYPE,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE
+                )
+                val selection = "(" +
+                    "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR " +
+                    "${MediaStore.Files.FileColumns.MEDIA_TYPE}=?)"
+                val selectionArgs = arrayOf(
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+                )
+                val candidates = mutableListOf<GalleryCandidate>()
+                contentResolver.query(
+                    collection, projection, selection, selectionArgs,
+                    "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+                    val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val name = cursor.getString(nameCol) ?: continue
+                        val mime = cursor.getString(mimeCol) ?: ""
+                        val mediaType = cursor.getInt(typeCol)
+                        if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+                            mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                            val baseUri = if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                            candidates += GalleryCandidate(
+                                contentUri = Uri.withAppendedPath(baseUri, id.toString()),
+                                name = name,
+                                mime = mime,
+                                isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                            )
+                        }
+                    }
+                }
+
+                if (candidates.isEmpty()) {
+                    throw IllegalStateException("गैलरी में कोई उपलब्ध फोटो या वीडियो नहीं मिला।")
+                }
+
+                // Match each scene to the strongest filename/title keyword overlap.
+                val used = mutableSetOf<String>()
+                for (scene in scenes) {
+                    val queryText = scene.narration + " " + scene.suggestedVisualQuery
+                    val tokens = mediaKeywords(queryText)
+                    val ranked = candidates
+                        .filter { it.contentUri.toString() !in used }
+                        .map { candidate -> candidate to mediaMatchScore(tokens, mediaKeywords(candidate.name)) }
+                        .sortedByDescending { it.second }
+                    val best = ranked.firstOrNull()
+                    if (best == null || best.second <= 0) {
+                        details += "दृश्य ${scene.index}: गैलरी में मिलता-जुलता नाम नहीं मिला"
+                        continue
+                    }
+                    val candidate = best.first
+                    used += candidate.contentUri.toString()
+                    if (candidate.isVideo) {
+                        val frameFile = File(cacheDir, "smart_scene_${scene.index}_${System.currentTimeMillis()}.jpg")
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(this, candidate.contentUri)
+                            val duration = retriever.extractMetadata(
+                                MediaMetadataRetriever.METADATA_KEY_DURATION
+                            )?.toLongOrNull() ?: 0L
+                            val frame = retriever.getFrameAtTime(
+                                (duration.coerceAtLeast(1L) * 500L),
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                            )
+                            if (frame != null) {
+                                FileOutputStream(frameFile).use { stream ->
+                                    frame.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+                                }
+                                found += Uri.fromFile(frameFile)
+                                details += "दृश्य ${scene.index}: वीडियो से फ्रेम — ${candidate.name}"
+                            } else {
+                                details += "दृश्य ${scene.index}: वीडियो का फ्रेम नहीं पढ़ पाया"
+                            }
+                        } finally {
+                            retriever.release()
+                        }
+                    } else {
+                        found += candidate.contentUri
+                        details += "दृश्य ${scene.index}: ${candidate.name}"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Smart Media Finder")
+                        .setMessage(e.message ?: "गैलरी स्कैन नहीं हो सका।")
+                        .setPositiveButton("ठीक है", null)
+                        .show()
+                    newsVideoMaker()
+                }
+                return@Thread
+            }
+
+            runOnUiThread {
+                newsPhotoUris.clear()
+                newsPhotoUris.addAll(found)
+                val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\\n")
+                AlertDialog.Builder(this)
+                    .setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
+                    .setMessage(report + "\\n\\nयह शुरुआती ऑफलाइन मिलान फाइल के नाम/विवरण पर आधारित है; फोटो के अंदर की वस्तुओं की AI पहचान अभी शामिल नहीं है।")
+                    .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }
+                    .show()
+            }
+        }.start()
+    }
+
+    private data class GalleryCandidate(
+        val contentUri: Uri,
+        val name: String,
+        val mime: String,
+        val isVideo: Boolean
+    )
+
+    private fun mediaKeywords(text: String): Set<String> {
+        val stopWords = setOf(
+            "और", "है", "हैं", "का", "की", "के", "में", "से", "को", "पर", "लिए",
+            "यह", "वह", "एक", "भी", "कर", "रहा", "रही", "रहे", "अनुसार", "तथा",
+            "नमस्कार", "देख", "रहे", "आप", "अपडेट", "india", "update"
+        )
+        return Regex("[\\\\p{L}\\\\p{N}]{3,}")
+            .findAll(text.lowercase(Locale.ROOT))
+            .map { it.value }
+            .filter { it !in stopWords }
+            .toSet()
+    }
+
+    private fun mediaMatchScore(sceneTokens: Set<String>, mediaTokens: Set<String>): Int {
+        if (sceneTokens.isEmpty() || mediaTokens.isEmpty()) return 0
+        return sceneTokens.intersect(mediaTokens).sumOf { token ->
+            if (token.length >= 7) 3 else 1
+        }
     }
 
     private fun renderNewsMp4(script: String, headline: String) {
