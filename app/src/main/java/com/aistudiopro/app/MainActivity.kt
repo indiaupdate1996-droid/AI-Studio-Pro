@@ -2242,7 +2242,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 val name = "${title.replace(Regex("[^A-Za-z0-9_-]"), "_")}_${System.currentTimeMillis()}.mp4"
                 val silent = File(cacheDir, "silent_$name")
-                renderSilentMp4(silent, width, height, text, title)
+                val editorDurationMs = (editorPhotos.size.toLong() * newsPhotoSeconds * 1000L)
+                    .coerceAtLeast(1000L)
+                renderSilentMp4(silent, width, height, text, title, editorDurationMs)
                 val output = if (audio != null) {
                     val mixed = File(cacheDir, name)
                     muxAudioIntoMp4(silent, audio, mixed)
