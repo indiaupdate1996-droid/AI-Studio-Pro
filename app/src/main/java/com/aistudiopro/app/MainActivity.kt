@@ -2362,6 +2362,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         base.addView(scriptInput, LinearLayout.LayoutParams(-1, -2))
 
+        button("स्क्रिप्ट को दृश्यों में बाँटें") {
+            val script = scriptInput.text.toString().trim()
+            if (script.isEmpty()) {
+                toast("पहले न्यूज़ स्क्रिप्ट लिखें या पेस्ट करें")
+            } else {
+                val scenes = NewsScriptPlanner.createScenes(script)
+                if (scenes.isEmpty()) {
+                    toast("स्क्रिप्ट में पढ़ने योग्य टेक्स्ट नहीं मिला")
+                } else {
+                    val preview = scenes.joinToString("\n\n") { scene ->
+                        "दृश्य ${scene.index}\n${scene.narration}\n\nविजुअल संकेत: ${scene.suggestedVisualQuery}"
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("स्क्रिप्ट के ${scenes.size} दृश्य")
+                        .setMessage(preview)
+                        .setPositiveButton("ठीक है", null)
+                        .show()
+                }
+            }
+        }
+
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
         label("यह संस्करण फोटो, हल्का zoom, हेडलाइन और स्क्रिप्ट टेक्स्ट के साथ MP4 बनाएगा। अभी वीडियो में आवाज़ शामिल नहीं है।")
 
