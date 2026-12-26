@@ -2577,8 +2577,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun mediaMatchScore(sceneTokens: Set<String>, mediaTokens: Set<String>): Int {
         if (sceneTokens.isEmpty() || mediaTokens.isEmpty()) return 0
-        return sceneTokens.intersect(mediaTokens).sumOf { token ->
-            if (token.length >= 7) 3 else 1
+        return sceneTokens.intersect(mediaTokens).fold(0) { total, token ->
+            total + if (token.length >= 7) 3 else 1
         }
     }
 
