@@ -1548,15 +1548,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else {
             "$editorProjectName • $editorRatio • ${editorPhotos.size} clips • ${newsPhotoSeconds}s"
         }
-        previewBox.addView(TextView(this).apply {
-            text = badgeText
-            textSize = 11f
-            setTextColor(Color.rgb(220, 224, 232))
-            setBackgroundColor(Color.argb(145, 0, 0, 0))
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(8); topMargin = dp(8)
-        })
+        // Keep the preview clean, like the KineMaster editing screen.
         topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
         // Right wheel dock
@@ -1698,8 +1690,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 addView(ruler)
             }
             var syncingTimelineScroll = false
+            rulerScroll.visibility = View.GONE
             timelineContent.addView(rulerScroll, LinearLayout.LayoutParams(-1, dp(30)).apply {
-                bottomMargin = dp(7)
+                bottomMargin = dp(0)
             })
 
             // One continuous lane: photos and videos stay together.
@@ -1895,8 +1888,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setPadding(dp(8), 0, 0, 0)
                 setOnClickListener { openLayerWheel() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            infoRow.visibility = View.GONE
             timelineContent.addView(infoRow, LinearLayout.LayoutParams(-1, dp(30)).apply {
-                topMargin = dp(5)
+                topMargin = dp(0)
             })
         }
 
@@ -1910,30 +1904,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         leftTrackControls.addView(TextView(this).apply {
-            text = if (timelineCollapsed) "⌄" else "⌃"
-            textSize = 16f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(6), 0, dp(6))
+            text = if (timelineCollapsed) "⌄" else "⇅"
+            textSize = 18f
+            setTextColor(Color.rgb(170, 176, 188))
+            setPadding(0, dp(10), 0, dp(12))
             setOnClickListener { timelineCollapsed = !timelineCollapsed; videoEditor() }
         })
         leftTrackControls.addView(TextView(this).apply {
-            text = "＋"
-            textSize = 16f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(6), 0, dp(6))
+            text = "◀|"
+            textSize = 17f
+            setTextColor(Color.rgb(170, 176, 188))
+            setPadding(0, dp(12), 0, dp(12))
             setOnClickListener {
-                timelineZoomScale = (timelineZoomScale + 0.25f).coerceAtMost(2.0f)
-                videoEditor()
+                if (editorPhotos.isNotEmpty()) {
+                    editorPlaybackIndex = (editorPlaybackIndex - 1).coerceAtLeast(0)
+                    previewEditorItem(editorPlaybackIndex)
+                }
             }
         })
         leftTrackControls.addView(TextView(this).apply {
-            text = "－"
-            textSize = 16f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(6), 0, dp(6))
+            text = "|▶"
+            textSize = 17f
+            setTextColor(Color.rgb(170, 176, 188))
+            setPadding(0, dp(12), 0, dp(12))
             setOnClickListener {
-                timelineZoomScale = (timelineZoomScale - 0.25f).coerceAtLeast(0.75f)
-                videoEditor()
+                if (editorPhotos.isNotEmpty()) {
+                    editorPlaybackIndex = (editorPlaybackIndex + 1).coerceAtMost(editorPhotos.lastIndex)
+                    previewEditorItem(editorPlaybackIndex)
+                }
             }
         })
         timelineContainer.addView(leftTrackControls, FrameLayout.LayoutParams(dp(44), -1, Gravity.START))
