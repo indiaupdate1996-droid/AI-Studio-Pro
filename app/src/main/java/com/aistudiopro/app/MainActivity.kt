@@ -2798,8 +2798,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
             val framesPerPhoto = totalFrames / newsPhotoUris.size
             var remainingFrames = totalFrames
+            val plannedScenes = NewsScriptPlanner.createScenes(script)
             val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
             for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
+                val scene = plannedScenes.getOrNull(
+                    (photoPosition * plannedScenes.size / newsPhotoUris.size)
+                        .coerceIn(0, (plannedScenes.size - 1).coerceAtLeast(0))
+                )
+                val sceneCaption = scene?.narration?.replace(Regex("\\s+"), " ")?.trim()
+                    ?: script.replace('\n', ' ').take(120)
                 val bitmap = contentResolver.openInputStream(photoUri)?.use {
                     BitmapFactory.decodeStream(it)
                 } ?: throw Exception("एक फोटो पढ़ी नहीं जा सकी")
@@ -2833,11 +2840,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
                         canvas.drawText(headlineText, width * 0.04f, height - bandHeight * 0.62f, textPaint)
 
-                        val scriptLine = script.replace('\n', ' ').take(100)
-                        val smallPaint = Paint(textPaint).apply {
-                            textSize = (width * 0.026f).coerceAtLeast(20f)
+                        // Scene-specific caption: every selected image receives the matching
+                        // narration snippet rather than repeating the whole script on every frame.
+                        val captionTop = (height * 0.66f).coerceAtLeast(height - bandHeight - height * 0.20f)
+                        val captionBottom = height - bandHeight - height * 0.025f
+                        val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.argb(178, 0, 0, 0)
                         }
-                        canvas.drawText(scriptLine, width * 0.04f, height - bandHeight * 0.22f, smallPaint)
+                        canvas.drawRoundRect(
+                            RectF(width * 0.035f, captionTop, width * 0.965f, captionBottom),
+                            14f, 14f, captionBg
+                        )
+                        val sceneLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.YELLOW
+                            textSize = (width * 0.025f).coerceAtLeast(20f)
+                            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                        }
+                        canvas.drawText(
+                            "दृश्य ${scene?.index ?: (photoPosition + 1)}",
+                            width * 0.055f, captionTop + (height * 0.045f), sceneLabelPaint
+                        )
+                        val smallPaint = Paint(textPaint).apply {
+                            textSize = (width * 0.028f).coerceAtLeast(21f)
+                        }
+                        val caption = if (sceneCaption.length > 105) sceneCaption.take(102).trimEnd() + "…" else sceneCaption
+                        canvas.drawText(
+                            caption,
+                            width * 0.055f,
+                            captionTop + (height * 0.095f),
+                            smallPaint
+                        )
 
                         // Animated breaking-news ticker at the bottom of every frame.
                         val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
