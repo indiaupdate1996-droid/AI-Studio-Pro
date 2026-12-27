@@ -2560,10 +2560,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 newsPhotoUris.clear()
                 newsPhotoUris.addAll(found)
-                val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\\n")
+                val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
                 AlertDialog.Builder(this)
                     .setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
-                    .setMessage(report + "\\n\\nयह शुरुआती ऑफलाइन मिलान फाइल के नाम/विवरण पर आधारित है; फोटो के अंदर की वस्तुओं की AI पहचान अभी शामिल नहीं है।")
+                    .setMessage(report + "\n\nयह शुरुआती ऑफलाइन मिलान फाइल के नाम/विवरण पर आधारित है; फोटो के अंदर की वस्तुओं की AI पहचान अभी शामिल नहीं है।")
                     .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }
                     .show()
             }
