@@ -125,6 +125,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var editorPlaybackItemStartedAtMs: Long = 0L
     private val editorPhotosRequest = 46
     private val editorAudioRequest = 47
+    private val debugScannerRequestCode = 51
+    private var pendingDebugScannerAfterPermission = false
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -132,6 +134,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         splashScreen()
+    }
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == debugScannerRequestCode && pendingDebugScannerAfterPermission) {
+            pendingDebugScannerAfterPermission = false
+            runDebugMediaStoreScanner(requestIfMissing = false)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -2629,7 +2642,23 @@ button("🧪 Debug MediaStore Scanner") {
             }
         }.start()
     }
-private fun runDebugMediaStoreScanner() {
+private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO
+            )
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = needed.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty() && requestIfMissing) {
+            pendingDebugScannerAfterPermission = true
+            requestPermissions(missing.toTypedArray(), debugScannerRequestCode)
+            return
+        }
         setup("Debug MediaStore Scanner")
         label("Permissions, volumes, Images/Videos/Downloads queries aur vastavik URI/naam ki jaanch ho rahi hai...")
         val progress = ProgressBar(this)
