@@ -9,7 +9,8 @@ package com.aistudiopro.app
 data class NewsScene(
     val index: Int,
     val narration: String,
-    val suggestedVisualQuery: String
+    val suggestedVisualQuery: String,
+    val visualKeywords: List<String> = emptyList()
 )
 
 object NewsScriptPlanner {
@@ -66,14 +67,32 @@ object NewsScriptPlanner {
             NewsScene(
                 index = index + 1,
                 narration = text,
-                suggestedVisualQuery = visualHint(text)
+                suggestedVisualQuery = visualHint(text),
+                visualKeywords = extractVisualKeywords(text)
             )
         }
     }
 
     private fun visualHint(text: String): String {
-        // A neutral visual cue only; no names, locations or facts are fabricated.
         val compact = text.replace(Regex("\\s+"), " ").trim()
         return if (compact.length <= 110) compact else compact.take(107).trimEnd() + "..."
+    }
+
+    private fun extractVisualKeywords(text: String): List<String> {
+        val lower = text.lowercase()
+        val matches = mutableListOf<String>()
+        val rules = listOf(
+            "train" to listOf("ट्रेन", "रेल", "स्टेशन", "यात्री", "पटरी"),
+            "farmer" to listOf("किसान", "खेत", "फसल", "कृषि", "गांव"),
+            "hospital" to listOf("अस्पताल", "डॉक्टर", "मरीज", "इलाज", "स्वास्थ्य"),
+            "school" to listOf("स्कूल", "विद्यार्थी", "छात्र", "शिक्षक", "कॉलेज"),
+            "bank" to listOf("बैंक", "रुपया", "पैसा", "atm", "अर्थव्यवस्था"),
+            "rain" to listOf("बारिश", "बाढ़", "मौसम", "तूफान"),
+            "road" to listOf("सड़क", "वाहन", "दुर्घटना", "हाईवे", "ट्रैफिक")
+        )
+        for ((tag, words) in rules) {
+            if (words.any { lower.contains(it) }) matches.add(tag)
+        }
+        return matches
     }
 }
