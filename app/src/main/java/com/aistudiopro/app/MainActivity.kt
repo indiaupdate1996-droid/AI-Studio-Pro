@@ -2440,7 +2440,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }
-
+button("🧪 Debug MediaStore Scanner") {
+            runDebugMediaStoreScanner()
+        }
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
         label("यह संस्करण फोटो, हल्का zoom, हेडलाइन और स्क्रिप्ट टेक्स्ट के साथ MP4 बनाएगा। अभी वीडियो में आवाज़ शामिल नहीं है।")
 
@@ -2627,7 +2629,154 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }.start()
     }
+private fun runDebugMediaStoreScanner() {
+        setup("Debug MediaStore Scanner")
+        label("Permissions, volumes, Images/Videos/Downloads queries aur vastavik URI/naam ki jaanch ho rahi hai...")
+        val progress = ProgressBar(this)
+        base.addView(progress, LinearLayout.LayoutParams(-1, -2))
 
+        Thread {
+            val sb = StringBuilder()
+
+            val imgPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            } else {
+                checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+            val vidPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            } else {
+                imgPerm
+            }
+            sb.appendLine("Permissions:")
+            sb.appendLine("- Images: ${if (imgPerm) "GRANTED" else "DENIED"}")
+            sb.appendLine("- Videos: ${if (vidPerm) "GRANTED" else "DENIED"}")
+
+            val volumes = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.getExternalVolumeNames(this).toList()
+                } else {
+                    listOf("external")
+                }
+            } catch (e: Exception) {
+                sb.appendLine("Volumes error: ${e.javaClass.simpleName}: ${e.message}")
+                listOf("external")
+            }
+            sb.appendLine("Volumes: ${volumes.joinToString(", ")}")
+
+            val sampleRows = mutableListOf<String>()
+            var totalImages = 0
+            var totalVideos = 0
+            var totalDownloads = 0
+
+            val projectionBase = mutableListOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.MIME_TYPE
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                projectionBase.add(MediaStore.MediaColumns.RELATIVE_PATH)
+            }
+            val projection = projectionBase.toTypedArray()
+
+            for (vol in volumes) {
+                try {
+                    val col = MediaStore.Images.Media.getContentUri(vol)
+                    contentResolver.query(col, projection, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                        val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                        val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+                        var count = 0
+                        while (c.moveToNext()) {
+                            count++
+                            val id = if (idIdx >= 0) c.getLong(idIdx) else -1L
+                            val name = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                            val mime = if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty() else ""
+                            val rel = if (relIdx >= 0) c.getString(relIdx).orEmpty() else ""
+                            val uri = if (id >= 0) android.content.ContentUris.withAppendedId(col, id).toString() else ""
+                            if (rel.contains("whatsapp_save", ignoreCase = true) || sampleRows.size < 10) {
+                                sampleRows += "[IMG][$vol] $name | $mime | $rel | $uri"
+                            }
+                        }
+                        totalImages += count
+                        sb.appendLine("Images[$vol]: $count rows (no error)")
+                    } ?: sb.appendLine("Images[$vol]: cursor == null")
+                } catch (e: Exception) {
+                    sb.appendLine("Images[$vol] ERROR: ${e.javaClass.simpleName}: ${e.message}")
+                }
+
+                try {
+                    val col = MediaStore.Video.Media.getContentUri(vol)
+                    contentResolver.query(col, projection, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                        val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                        val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+                        var count = 0
+                        while (c.moveToNext()) {
+                            count++
+                            val id = if (idIdx >= 0) c.getLong(idIdx) else -1L
+                            val name = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                            val mime = if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty() else ""
+                            val rel = if (relIdx >= 0) c.getString(relIdx).orEmpty() else ""
+                            val uri = if (id >= 0) android.content.ContentUris.withAppendedId(col, id).toString() else ""
+                            if (rel.contains("whatsapp_save", ignoreCase = true) || sampleRows.size < 15) {
+                                sampleRows += "[VID][$vol] $name | $mime | $rel | $uri"
+                            }
+                        }
+                        totalVideos += count
+                        sb.appendLine("Videos[$vol]: $count rows (no error)")
+                    } ?: sb.appendLine("Videos[$vol]: cursor == null")
+                } catch (e: Exception) {
+                    sb.appendLine("Videos[$vol] ERROR: ${e.javaClass.simpleName}: ${e.message}")
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        val col = MediaStore.Downloads.getContentUri(vol)
+                        contentResolver.query(col, projection, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                            val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                            val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                            val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                            val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+                            var count = 0
+                            while (c.moveToNext()) {
+                                count++
+                                val id = if (idIdx >= 0) c.getLong(idIdx) else -1L
+                                val name = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                                val mime = if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty() else ""
+                                val rel = if (relIdx >= 0) c.getString(relIdx).orEmpty() else ""
+                                val uri = if (id >= 0) android.content.ContentUris.withAppendedId(col, id).toString() else ""
+                                if (rel.contains("whatsapp_save", ignoreCase = true) || sampleRows.size < 20) {
+                                    sampleRows += "[DL][$vol] $name | $mime | $rel | $uri"
+                                }
+                            }
+                            totalDownloads += count
+                            sb.appendLine("Downloads[$vol]: $count rows (no error)")
+                        } ?: sb.appendLine("Downloads[$vol]: cursor == null")
+                    } catch (e: Exception) {
+                        sb.appendLine("Downloads[$vol] ERROR: ${e.javaClass.simpleName}: ${e.message}")
+                    }
+                }
+            }
+
+            sb.appendLine("Totals: Images=$totalImages, Videos=$totalVideos, Downloads=$totalDownloads")
+            sb.appendLine("\nSample / whatsapp_save rows:")
+            if (sampleRows.isEmpty()) {
+                sb.appendLine("(koi row nahi mili)")
+            } else {
+                sampleRows.take(20).forEach { sb.appendLine(it) }
+            }
+
+            val report = sb.toString()
+            runOnUiThread {
+                setup("Debug Scanner Result")
+                label(report)
+                button("News Video Maker mein wapas") { newsVideoMaker() }
+            }
+        }.start()
+    }
     private data class GalleryCandidate(
         val contentUri: Uri,
         val name: String,
