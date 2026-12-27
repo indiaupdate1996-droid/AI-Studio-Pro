@@ -2458,7 +2458,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
      */
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
         setup("Smart Media Finder")
-        label("Internal Storage और SD Card की फोटो/वीडियो तेज़ी से स्कैन होंगी। Match होने वाली फाइलें नीचे तुरंत दिखेंगी।")
+        label("Internal Storage और SD Card की फोटो/वीडियो स्कैन होंगी। AI डायग्नोस्टिक्स और Live Matches नीचे दिखेंगे।")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
 
@@ -2588,6 +2588,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val totalVideos = orderedCandidates.count { it.isVideo }
                 val totalCount = orderedCandidates.size
                 var processed = 0
+                var mlOkCount = 0
+                var mlErrCount = 0
+                var sampleLabel = "-"
 
                 val sceneMeta = scenes.map { scene ->
                     val tokens = mediaKeywords(scene.narration + " " + scene.suggestedVisualQuery)
@@ -2595,6 +2598,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     Triple(scene, tokens, expanded)
                 }
                 val bestByScene = mutableMapOf<Int, Pair<GalleryCandidate, Int>>()
+                val fallbackPool = mutableListOf<GalleryCandidate>()
                 val usedUris = mutableSetOf<String>()
 
                 val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
@@ -2619,26 +2623,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     val bmp = contentResolver.openInputStream(candidate.contentUri)?.use {
                                         BitmapFactory.decodeStream(it, null, opts)
                                     }
-                                    if (bmp == null) {
-                                        emptySet()
-                                    } else {
+                                    val detected = if (bmp != null) {
                                         try {
                                             val image = InputImage.fromBitmap(bmp, 0)
                                             Tasks.await(labeler.process(image))
-                                                .filter { it.confidence >= 0.45f }
+                                                .filter { it.confidence >= 0.35f }
                                                 .map { it.text.lowercase(Locale.ROOT) }
                                                 .toSet()
                                         } finally {
                                             bmp.recycle()
                                         }
+                                    } else {
+                                        val fileImg = InputImage.fromFilePath(this, candidate.contentUri)
+                                        Tasks.await(labeler.process(fileImg))
+                                            .filter { it.confidence >= 0.35f }
+                                            .map { it.text.lowercase(Locale.ROOT) }
+                                            .toSet()
                                     }
+                                    mlOkCount++
+                                    if (sampleLabel == "-" && detected.isNotEmpty()) {
+                                        sampleLabel = detected.first()
+                                    }
+                                    detected
                                 } catch (_: Exception) {
+                                    mlErrCount++
                                     emptySet()
                                 }
                             }
 
                             val item = candidate.copy(aiLabels = labels)
                             analyzed += item
+                            if (!item.isVideo && fallbackPool.size < scenes.size * 2) {
+                                fallbackPool += item
+                            }
 
                             val nameTokens = mediaKeywords(item.name)
                             for ((scene, sceneTokens, expected) in sceneMeta) {
@@ -2647,7 +2664,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     (labelWords intersect expected).size * 5 + if (label in expected) 4 else 0
                                 }
                                 val nameScore = mediaMatchScore(sceneTokens, nameTokens)
-                                val score = aiScore + nameScore
+                                val waBonus = if (item.name.startsWith("[WA]") && (aiScore > 0 || nameScore > 0)) 2 else 0
+                                val score = aiScore + nameScore + waBonus
                                 val prev = bestByScene[scene.index]
                                 if (score > 0 && (prev == null || score > prev.second)) {
                                     bestByScene[scene.index] = item to score
@@ -2666,6 +2684,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
                             Total: $totalCount (Photo: $totalPhotos, Video: $totalVideos)
                             Scanned: $processed  |  Baaki: $remaining
+                            AI OK: $mlOkCount  |  AI Err: $mlErrCount  |  Sample: $sampleLabel
                         """.trimIndent()
 
                         val liveLines = bestByScene.entries
@@ -2682,7 +2701,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             if (!isFinishing && !isDestroyed) {
                                 dashboardView.text = dashText
                                 matchedListView.text = if (liveLines.isEmpty()) {
-                                    "Live Matches: 0 / ${scenes.size}"
+                                    "Live Matches: 0 / ${scenes.size} (AI labels nikal rahe hain...)"
                                 } else {
                                     "Live Matches (${bestByScene.size}/${scenes.size}):\n$liveLines"
                                 }
@@ -2692,25 +2711,40 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
 
                     val nowMs = System.currentTimeMillis()
-                    val cacheRows = analyzed.map { candidate ->
-                        MediaIndexEntity(
-                            uri = candidate.contentUri.toString(),
-                            displayName = candidate.name,
-                            mediaType = if (candidate.isVideo) "video" else "image",
-                            bucketName = "",
-                            labelsText = candidate.aiLabels.joinToString(", "),
-                            dateAddedSec = nowMs / 1000L,
-                            lastScannedMs = nowMs
-                        )
-                    }
-                    CoroutineScope(Dispatchers.IO).launch {
-                        AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
+                    val cacheRows = analyzed
+                        .filter { it.aiLabels.isNotEmpty() || it.isVideo }
+                        .map { candidate ->
+                            MediaIndexEntity(
+                                uri = candidate.contentUri.toString(),
+                                displayName = candidate.name,
+                                mediaType = if (candidate.isVideo) "video" else "image",
+                                bucketName = "",
+                                labelsText = candidate.aiLabels.joinToString(", "),
+                                dateAddedSec = nowMs / 1000L,
+                                lastScannedMs = nowMs
+                            )
+                        }
+                    if (cacheRows.isNotEmpty()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
+                        }
                     }
 
+                    var fallbackIdx = 0
                     for (scene in scenes) {
-                        val best = bestByScene[scene.index]?.first
+                        var best = bestByScene[scene.index]?.first
                         if (best == null || best.contentUri.toString() in usedUris) {
-                            details += "दृश्य ${scene.index}: उपयुक्त मीडिया नहीं मिला"
+                            while (fallbackIdx < fallbackPool.size && fallbackPool[fallbackIdx].contentUri.toString() in usedUris) {
+                                fallbackIdx++
+                            }
+                            best = fallbackPool.getOrNull(fallbackIdx)?.also { fallbackIdx++ }
+                            if (best == null) {
+                                details += "दृश्य ${scene.index}: उपयुक्त मीडिया नहीं मिला"
+                                continue
+                            }
+                            usedUris += best.contentUri.toString()
+                            found += best.contentUri
+                            details += "दृश्य ${scene.index}: ${best.name} (फ़ॉलबैक गैलरी)"
                             continue
                         }
                         usedUris += best.contentUri.toString()
@@ -2759,7 +2793,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     newsPhotoUris.addAll(found)
                     val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
                     AlertDialog.Builder(this).setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
-                        .setMessage(report + "\n\nसभी फाइलें ऑन-डिवाइस स्कैन की गईं (whatsapp_save प्राथमिकता के साथ)।")
+                        .setMessage(report + "\n\nऑन-डिवाइस ML Kit डायग्नोस्टिक्स और फ़ॉलबैक के साथ स्कैन पूरा हुआ।")
                         .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }.show()
                 }
             }
