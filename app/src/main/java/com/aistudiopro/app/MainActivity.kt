@@ -2388,6 +2388,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        button("☁️ Google Photos / Cloud से मीडिया चुनें") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, 46)
+        }
+
         button("🔎 Smart Media Finder: गैलरी से दृश्य खोजें") {
             val script = scriptInput.text.toString().trim()
             if (script.isEmpty()) {
@@ -2431,14 +2441,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
      */
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
         setup("Smart Media Finder")
-        label("गैलरी स्कैन हो रही है। फोटो, GIF और वीडियो के नाम/विवरण से दृश्यों का मिलान किया जा रहा है।")
+        label("Internal Storage और उपलब्ध SD Card volumes स्कैन होंगे। Google Photos/Cloud के लिए ऊपर का चयन बटन इस्तेमाल करें।")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
         Thread {
             val found = mutableListOf<Uri>()
             val details = mutableListOf<String>()
             try {
-                val collection = MediaStore.Files.getContentUri("external")
                 val projection = arrayOf(
                     MediaStore.Files.FileColumns._ID,
                     MediaStore.Files.FileColumns.DISPLAY_NAME,
@@ -2453,30 +2462,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
                 )
                 val candidates = mutableListOf<GalleryCandidate>()
-                contentResolver.query(
-                    collection, projection, selection, selectionArgs,
-                    "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-                    val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val name = cursor.getString(nameCol) ?: continue
-                        val mime = cursor.getString(mimeCol) ?: ""
-                        val mediaType = cursor.getInt(typeCol)
-                        if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
-                            mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
-                            val baseUri = if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
-                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                            candidates += GalleryCandidate(
-                                contentUri = Uri.withAppendedPath(baseUri, id.toString()),
-                                name = name,
-                                mime = mime,
-                                isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                            )
+                val volumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.getExternalVolumeNames(this).toList()
+                } else listOf("external")
+                for (volumeName in volumes) {
+                    val collection = MediaStore.Files.getContentUri(volumeName)
+                    contentResolver.query(
+                        collection, projection, selection, selectionArgs,
+                        "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+                        val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idCol)
+                            val name = cursor.getString(nameCol) ?: continue
+                            val mime = cursor.getString(mimeCol) ?: ""
+                            val mediaType = cursor.getInt(typeCol)
+                            if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+                                mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                                val baseUri = if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+                                    MediaStore.Video.Media.getContentUri(volumeName)
+                                else MediaStore.Images.Media.getContentUri(volumeName)
+                                candidates += GalleryCandidate(
+                                    contentUri = android.content.ContentUris.withAppendedId(baseUri, id),
+                                    name = name,
+                                    mime = mime,
+                                    isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                                )
+                            }
                         }
                     }
                 }
@@ -3298,13 +3313,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             videoEditor()
         } else if (requestCode == pickImageRequest && resultCode == RESULT_OK) {
             data?.data?.let { createGif(it) }
-        } else if (requestCode == newsPhotosRequest && resultCode == RESULT_OK) {
-            newsPhotoUris.clear()
+        } else if ((requestCode == newsPhotosRequest || requestCode == 46) && resultCode == RESULT_OK) {
+            if (requestCode == newsPhotosRequest) newsPhotoUris.clear()
+            val selectedUris = mutableListOf<Uri>()
             data?.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { newsPhotoUris.add(it) }
+                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { selectedUris.add(it) }
             }
-            if (newsPhotoUris.isEmpty()) data?.data?.let { newsPhotoUris.add(it) }
-            toast("${newsPhotoUris.size} फोटो चुनी गईं")
+            if (selectedUris.isEmpty()) data?.data?.let { selectedUris.add(it) }
+            selectedUris.forEach { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Exception) { }
+                if (uri !in newsPhotoUris) newsPhotoUris.add(uri)
+            }
+            toast("${selectedUris.size} चुनी हुई मीडिया फाइलें जोड़ी गईं")
             newsVideoMaker()
         } else if (requestCode == pickVoiceRequest && resultCode == RESULT_OK) {
             data?.data?.let { uri ->
