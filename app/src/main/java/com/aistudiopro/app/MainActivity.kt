@@ -2551,6 +2551,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         } catch (_: Exception) { emptySet<String>() }
                         candidate.copy(aiLabels = labels)
                     }
+                    val nowMs = System.currentTimeMillis()
+                val cacheRows = analyzed.map { candidate ->
+                    MediaIndexEntity(
+                        uri = candidate.contentUri.toString(),
+                        displayName = candidate.name,
+                        mediaType = if (candidate.isVideo) "video" else "image",
+                        bucketName = "",
+                        labelsText = candidate.aiLabels.joinToString(", "),
+                        dateAddedSec = nowMs / 1000L,
+                        lastScannedMs = nowMs
+                    )
+                }
+                CoroutineScope(Dispatchers.IO).launch {
+                    AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
+                }
 
                     val used = mutableSetOf<String>()
                     for (scene in scenes) {
