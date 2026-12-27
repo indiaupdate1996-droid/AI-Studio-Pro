@@ -2546,26 +2546,36 @@ button("🧪 Debug MediaStore Scanner") {
                 val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
                 try {
                     // Analyze a bounded recent set to avoid freezing low-memory phones.
-                    val analyzed = candidates.take(300).map { candidate ->
-                        val labels = try {
-                            val image = if (candidate.isVideo) {
-                                val retriever = MediaMetadataRetriever()
-                                try {
-                                    retriever.setDataSource(this, candidate.contentUri)
-                                    val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                    val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                    if (frame != null) InputImage.fromBitmap(frame, 0) else null
-                                } finally { retriever.release() }
-                            } else {
-                                InputImage.fromFilePath(this, candidate.contentUri)
+                    val analyzed = mutableListOf<GalleryCandidate>()
+            val batchSize = 50
+            for (batch in candidates.chunked(batchSize)) {
+                for (candidate in batch) {
+                    val labels = try {
+                        val image = if (candidate.isVideo) {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(this, candidate.contentUri)
+                                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                if (frame != null) InputImage.fromBitmap(frame, 0) else null
+                            } finally {
+                                retriever.release()
                             }
-                            if (image == null) emptySet() else Tasks.await(labeler.process(image))
-                                .filter { it.confidence >= 0.45f }
-                                .map { it.text.lowercase(Locale.ROOT) }
-                                .toSet()
-                        } catch (_: Exception) { emptySet<String>() }
-                        candidate.copy(aiLabels = labels)
+                        } else {
+                            InputImage.fromFilePath(this, candidate.contentUri)
+                        }
+                        if (image == null) emptySet<String>()
+                        else Tasks.await(labeler.process(image))
+                            .filter { it.confidence >= 0.45f }
+                            .map { it.text.lowercase(Locale.ROOT) }
+                            .toSet()
+                    } catch (_: Exception) {
+                        emptySet<String>()
                     }
+                    analyzed += candidate.copy(aiLabels = labels)
+                }
+                Thread.sleep(80)
+            }
                     val nowMs = System.currentTimeMillis()
                 val cacheRows = analyzed.map { candidate ->
                     MediaIndexEntity(
