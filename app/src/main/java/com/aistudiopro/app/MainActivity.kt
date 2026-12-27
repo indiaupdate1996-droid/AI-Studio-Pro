@@ -1,4 +1,3 @@
-
 package com.aistudiopro.app
 
 import android.app.Activity
@@ -150,9 +149,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
 
-        // Rebuild the editor layout for the new screen size/orientation.
-        // Project name, ratio, selected media, audio and text remain in the
-        // Activity fields and are therefore preserved.
         if (currentScreen == "Video Editor") {
             videoEditor()
         }
@@ -161,8 +157,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun splashScreen() {
         currentScreen = "Splash"
 
-        // Premium dark neon splash. Only this screen is changed; app navigation
-        // and the existing splash-to-home timer remain intact.
         val root = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
@@ -421,7 +415,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             fitsSystemWindows = true
         }
 
-        // Top bar
         val topBar = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -459,7 +452,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Bottom 5-tab bar
         val bottomNav = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -532,7 +524,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Create New card
         val createCard = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.VERTICAL
@@ -578,7 +569,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // Recent projects section or empty-state message
         val hasProject = editorPhotos.isNotEmpty() || editorAudioUri != null || editorText.isNotBlank() || editorOverlayLayers.isNotEmpty()
         if (hasProject) {
             val projectCard = LinearLayout(this).apply {
@@ -1056,8 +1046,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             val gridScroll = ScrollView(this).apply { setPadding(dp(10), 0, 0, 0) }
             val gridCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            // Decode gallery thumbnails off the UI thread, one item at a time.
-            // This avoids freezing or exhausting memory while opening the Media panel.
             val pendingThumbs = mutableListOf<Pair<ImageView, MediaEntry>>()
             if (filtered.isEmpty()) {
                 gridCol.addView(TextView(this).apply {
@@ -1084,7 +1072,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val thumb = ImageView(this).apply {
                             scaleType = ImageView.ScaleType.CENTER_CROP
                             setBackgroundColor(Color.rgb(34, 37, 44))
-                            // Actual bitmap decoding happens after the dialog is shown.
                         }
                         pendingThumbs.add(thumb to item)
                         cell.addView(thumb, FrameLayout.LayoutParams(-1, -1))
@@ -1117,8 +1104,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             )
 
-            // Load thumbnails sequentially in the background. Use sampled images and
-            // scaled video frames so large gallery files do not fill the app's RAM.
             Thread {
                 pendingThumbs.forEach { (target, entry) ->
                     var bitmap: Bitmap? = null
@@ -1171,7 +1156,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             }
                         }
                     } catch (_: Exception) {
-                        // Keep the placeholder if this particular file cannot be decoded.
                     }
                     val result = bitmap
                     if (result != null) {
@@ -1484,13 +1468,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             activeDialog.show()
         }
 
-        // Top section
         val topSection = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Left vertical rail
         val leftRail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1528,7 +1510,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         topSection.addView(leftRail, LinearLayout.LayoutParams(dp(42), -2))
 
-        // Preview canvas
         val previewHeight = if (editorRatio == "16:9" || editorRatio == "2.35:1") dp(176) else dp(204)
         val previewBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val preview = ImageView(this).apply {
@@ -1579,7 +1560,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         topSection.addView(previewBox, LinearLayout.LayoutParams(0, previewHeight, 1f))
 
-        // Right wheel dock
         val rightDock = FrameLayout(this).apply { setPadding(dp(8), dp(4), dp(14), dp(4)) }
         val wheelBg = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -1671,7 +1651,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         root.addView(topSection, LinearLayout.LayoutParams(-1, dp(214)))
 
-        // Bottom timeline area - KineMaster-inspired single media lane.
         val timelineContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(13, 14, 17))
         }
@@ -1686,7 +1665,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         if (!timelineCollapsed) {
-            // Time ruler, as in a conventional mobile video editor.
             val ruler = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.BOTTOM
@@ -1722,7 +1700,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 bottomMargin = dp(7)
             })
 
-            // One continuous lane: photos and videos stay together.
             val laneHeader = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1861,7 +1838,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             clipScroll.addView(clipRow)
             timelineContent.addView(clipScroll, LinearLayout.LayoutParams(-1, dp(70)))
 
-            // Keep the ruler and the single media lane locked together under the fixed red playhead.
             clipScroll.setOnScrollChangeListener { _, scrollX, _, _, _ ->
                 if (!syncingTimelineScroll) {
                     syncingTimelineScroll = true
@@ -1882,7 +1858,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     scheduleEditorTimelineSeek(positionMs)
                 }
             }
-            // At time zero, the first clip sits directly under the playhead.
             clipScroll.post {
                 val lead = (clipScroll.width / 2).coerceAtLeast(dp(40))
                 clipRow.setPadding(lead, dp(4), clipScroll.width / 2, dp(4))
@@ -1891,7 +1866,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 rulerScroll.scrollTo(0, 0)
             }
 
-            // Audio and text remain project tools, not separate timeline tracks.
             val infoRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2453,7 +2427,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }
-button("🧪 Debug MediaStore Scanner") {
+        button("🧪 Debug MediaStore Scanner") {
             runDebugMediaStoreScanner()
         }
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
@@ -2477,23 +2451,39 @@ button("🧪 Debug MediaStore Scanner") {
         button("वापस") { home() }
     }
 
-
     /**
      * Scans indexed image/video collections across every available MediaStore volume.
-     * Uses bundled on-device ML Kit image labels first, then filename matching as fallback.
+     * Prioritizes whatsapp_save, downsamples images for ML Kit, skips heavy video decoding
+     * during bulk scan, and shows live dashboard + matches.
      */
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
         setup("Smart Media Finder")
-        label("Internal Storage और SD Card की फोटो/वीडियो स्कैन होंगी। फोटो की वस्तुओं की पहचान फोन पर ही होगी।")
+        label("Internal Storage और SD Card की फोटो/वीडियो तेज़ी से स्कैन होंगी। Match होने वाली फाइलें नीचे तुरंत दिखेंगी।")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
+
         val scanStartMs = System.currentTimeMillis()
         val dashboardView = TextView(this).apply {
             textSize = 13f
+            setTextColor(Color.WHITE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(Color.rgb(28, 32, 44))
             text = "Dashboard taiyar ho raha hai..."
         }
-        base.addView(dashboardView, LinearLayout.LayoutParams(-1, -2))
+        base.addView(dashboardView, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+
+        val matchedListView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(180, 240, 190))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            text = "Live Matches: खोज जारी है..."
+        }
+        base.addView(matchedListView, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+
         Thread {
             val found = mutableListOf<Uri>()
             val details = mutableListOf<String>()
@@ -2503,45 +2493,84 @@ button("🧪 Debug MediaStore Scanner") {
                     MediaStore.getExternalVolumeNames(this).toList()
                 } else listOf("external")
 
-                // Query the dedicated image and video collections; do not mix Files IDs
-                // with image/video collection IDs (which can silently point at wrong rows).
                 for (volumeName in volumes) {
+                    val imgProj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        arrayOf(
+                            MediaStore.Images.Media._ID,
+                            MediaStore.Images.Media.DISPLAY_NAME,
+                            MediaStore.Images.Media.MIME_TYPE,
+                            MediaStore.Images.Media.RELATIVE_PATH
+                        )
+                    } else {
+                        arrayOf(
+                            MediaStore.Images.Media._ID,
+                            MediaStore.Images.Media.DISPLAY_NAME,
+                            MediaStore.Images.Media.MIME_TYPE
+                        )
+                    }
                     val imageCollection = MediaStore.Images.Media.getContentUri(volumeName)
                     contentResolver.query(
-                        imageCollection,
-                        arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE),
-                        null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                        imageCollection, imgProj, null, null,
+                        "${MediaStore.Images.Media.DATE_ADDED} DESC"
                     )?.use { cursor ->
                         val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                         val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                         val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+                        val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                            cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH) else -1
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idCol)
                             val name = cursor.getString(nameCol) ?: "Photo $id"
                             val mime = cursor.getString(mimeCol) ?: "image/*"
-                            candidates.add(GalleryCandidate(
-                                android.content.ContentUris.withAppendedId(imageCollection, id),
-                                name, mime, false
-                            ))
+                            val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                            candidates.add(
+                                GalleryCandidate(
+                                    android.content.ContentUris.withAppendedId(imageCollection, id),
+                                    if (rel.contains("whatsapp_save", true)) "[WA] $name" else name,
+                                    mime,
+                                    false
+                                )
+                            )
                         }
+                    }
+
+                    val vidProj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        arrayOf(
+                            MediaStore.Video.Media._ID,
+                            MediaStore.Video.Media.DISPLAY_NAME,
+                            MediaStore.Video.Media.MIME_TYPE,
+                            MediaStore.Video.Media.RELATIVE_PATH
+                        )
+                    } else {
+                        arrayOf(
+                            MediaStore.Video.Media._ID,
+                            MediaStore.Video.Media.DISPLAY_NAME,
+                            MediaStore.Video.Media.MIME_TYPE
+                        )
                     }
                     val videoCollection = MediaStore.Video.Media.getContentUri(volumeName)
                     contentResolver.query(
-                        videoCollection,
-                        arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.MIME_TYPE),
-                        null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC"
+                        videoCollection, vidProj, null, null,
+                        "${MediaStore.Video.Media.DATE_ADDED} DESC"
                     )?.use { cursor ->
                         val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                         val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                         val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                        val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                            cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH) else -1
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idCol)
                             val name = cursor.getString(nameCol) ?: "Video $id"
                             val mime = cursor.getString(mimeCol) ?: "video/*"
-                            candidates.add(GalleryCandidate(
-                                android.content.ContentUris.withAppendedId(videoCollection, id),
-                                name, mime, true
-                            ))
+                            val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                            candidates.add(
+                                GalleryCandidate(
+                                    android.content.ContentUris.withAppendedId(videoCollection, id),
+                                    if (rel.contains("whatsapp_save", true)) "[WA] $name" else name,
+                                    mime,
+                                    true
+                                )
+                            )
                         }
                     }
                 }
@@ -2549,136 +2578,195 @@ button("🧪 Debug MediaStore Scanner") {
                 if (candidates.isEmpty()) {
                     throw IllegalStateException("MediaStore में फोटो/वीडियो नहीं मिले। अगर फाइल अभी कॉपी की है, Gallery/Files में उसे खोलकर कुछ सेकंड बाद फिर स्कैन करें।")
                 }
-val totalPhotos = candidates.count { !it.isVideo }
-        val totalVideos = candidates.count { it.isVideo }
-        val totalCount = candidates.size
-        var processed = 0
+
+                val orderedCandidates = candidates.sortedWith(
+                    compareByDescending<GalleryCandidate> { it.name.startsWith("[WA]") }
+                        .thenBy { it.isVideo }
+                )
+
+                val totalPhotos = orderedCandidates.count { !it.isVideo }
+                val totalVideos = orderedCandidates.count { it.isVideo }
+                val totalCount = orderedCandidates.size
+                var processed = 0
+
+                val sceneMeta = scenes.map { scene ->
+                    val tokens = mediaKeywords(scene.narration + " " + scene.suggestedVisualQuery)
+                    val expanded = expandHindiVisualTerms(tokens)
+                    Triple(scene, tokens, expanded)
+                }
+                val bestByScene = mutableMapOf<Int, Pair<GalleryCandidate, Int>>()
+                val usedUris = mutableSetOf<String>()
+
                 val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                val analyzed = mutableListOf<GalleryCandidate>()
                 try {
-                    // Analyze a bounded recent set to avoid freezing low-memory phones.
-                    val analyzed = mutableListOf<GalleryCandidate>()
-            val batchSize = 50
-            for (batch in candidates.chunked(batchSize)) {
-                for (candidate in batch) {
-                    val labels = try {
-                        val image = if (candidate.isVideo) {
-                            val retriever = MediaMetadataRetriever()
-                            try {
-                                retriever.setDataSource(this, candidate.contentUri)
-                                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                if (frame != null) InputImage.fromBitmap(frame, 0) else null
-                            } finally {
-                                retriever.release()
+                    val batchSize = 100
+                    for (batch in orderedCandidates.chunked(batchSize)) {
+                        for (candidate in batch) {
+                            val labels = if (candidate.isVideo) {
+                                emptySet()
+                            } else {
+                                try {
+                                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                    contentResolver.openInputStream(candidate.contentUri)?.use {
+                                        BitmapFactory.decodeStream(it, null, bounds)
+                                    }
+                                    var sample = 1
+                                    while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                                        sample *= 2
+                                    }
+                                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                                    val bmp = contentResolver.openInputStream(candidate.contentUri)?.use {
+                                        BitmapFactory.decodeStream(it, null, opts)
+                                    }
+                                    if (bmp == null) {
+                                        emptySet()
+                                    } else {
+                                        try {
+                                            val image = InputImage.fromBitmap(bmp, 0)
+                                            Tasks.await(labeler.process(image))
+                                                .filter { it.confidence >= 0.45f }
+                                                .map { it.text.lowercase(Locale.ROOT) }
+                                                .toSet()
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                    emptySet()
+                                }
                             }
-                        } else {
-                            InputImage.fromFilePath(this, candidate.contentUri)
-                        }
-                        if (image == null) emptySet<String>()
-                        else Tasks.await(labeler.process(image))
-                            .filter { it.confidence >= 0.45f }
-                            .map { it.text.lowercase(Locale.ROOT) }
-                            .toSet()
-                    } catch (_: Exception) {
-                        emptySet<String>()
-                    }
-                    analyzed += candidate.copy(aiLabels = labels)
-                }
-                processed += batch.size
-        val nowMs = System.currentTimeMillis()
-        val elapsedSec = ((nowMs - scanStartMs) / 1000L).coerceAtLeast(1L)
-        val remaining = (totalCount - processed).coerceAtLeast(0)
-        val avgMsPerItem = (nowMs - scanStartMs).toDouble() / processed.coerceAtLeast(1)
-        val etaSec = ((remaining * avgMsPerItem) / 1000.0).toLong()
 
-        val dashText = """
-            Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
-            Total: $totalCount (Photo: $totalPhotos, Video: $totalVideos)
-            Scanned: $processed  |  Baaki: $remaining
-        """.trimIndent()
+                            val item = candidate.copy(aiLabels = labels)
+                            analyzed += item
 
-        runOnUiThread {
-            dashboardView.text = dashText
-        }
-                Thread.sleep(80)
-            }
-                    val nowMs = System.currentTimeMillis()
-                val cacheRows = analyzed.map { candidate ->
-                    MediaIndexEntity(
-                        uri = candidate.contentUri.toString(),
-                        displayName = candidate.name,
-                        mediaType = if (candidate.isVideo) "video" else "image",
-                        bucketName = "",
-                        labelsText = candidate.aiLabels.joinToString(", "),
-                        dateAddedSec = nowMs / 1000L,
-                        lastScannedMs = nowMs
-                    )
-                }
-                CoroutineScope(Dispatchers.IO).launch {
-                    AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
-                }
-
-                    val used = mutableSetOf<String>()
-                    for (scene in scenes) {
-                        val sceneTokens = mediaKeywords(scene.narration + " " + scene.suggestedVisualQuery)
-                        val expected = expandHindiVisualTerms(sceneTokens)
-                        val ranked = analyzed.filter { it.contentUri.toString() !in used }
-                            .map { item ->
+                            val nameTokens = mediaKeywords(item.name)
+                            for ((scene, sceneTokens, expected) in sceneMeta) {
                                 val aiScore = item.aiLabels.sumOf { label ->
                                     val labelWords = mediaKeywords(label)
                                     (labelWords intersect expected).size * 5 + if (label in expected) 4 else 0
                                 }
-                                val nameScore = mediaMatchScore(sceneTokens, mediaKeywords(item.name))
-                                item to (aiScore + nameScore)
-                            }.sortedByDescending { it.second }
-                        val best = ranked.firstOrNull()
-                        if (best == null || best.second <= 0) {
-                            details += "दृश्य ${scene.index}: फोटो की AI पहचान/नाम से उपयुक्त मीडिया नहीं मिला"
+                                val nameScore = mediaMatchScore(sceneTokens, nameTokens)
+                                val score = aiScore + nameScore
+                                val prev = bestByScene[scene.index]
+                                if (score > 0 && (prev == null || score > prev.second)) {
+                                    bestByScene[scene.index] = item to score
+                                }
+                            }
+                        }
+
+                        processed += batch.size
+                        val nowMs = System.currentTimeMillis()
+                        val elapsedSec = ((nowMs - scanStartMs) / 1000L).coerceAtLeast(1L)
+                        val remaining = (totalCount - processed).coerceAtLeast(0)
+                        val avgMsPerItem = (nowMs - scanStartMs).toDouble() / processed.coerceAtLeast(1)
+                        val etaSec = ((remaining * avgMsPerItem) / 1000.0).toLong()
+
+                        val dashText = """
+                            Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
+                            Total: $totalCount (Photo: $totalPhotos, Video: $totalVideos)
+                            Scanned: $processed  |  Baaki: $remaining
+                        """.trimIndent()
+
+                        val liveLines = bestByScene.entries
+                            .sortedBy { it.key }
+                            .take(10)
+                            .joinToString("\n") { (idx, pair) ->
+                                val tag = if (pair.first.aiLabels.isNotEmpty())
+                                    " (AI: ${pair.first.aiLabels.take(2).joinToString(",")})"
+                                else " (नाम)"
+                                "• दृश्य $idx: ${pair.first.name}$tag"
+                            }
+
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                dashboardView.text = dashText
+                                matchedListView.text = if (liveLines.isEmpty()) {
+                                    "Live Matches: 0 / ${scenes.size}"
+                                } else {
+                                    "Live Matches (${bestByScene.size}/${scenes.size}):\n$liveLines"
+                                }
+                            }
+                        }
+                        Thread.sleep(15)
+                    }
+
+                    val nowMs = System.currentTimeMillis()
+                    val cacheRows = analyzed.map { candidate ->
+                        MediaIndexEntity(
+                            uri = candidate.contentUri.toString(),
+                            displayName = candidate.name,
+                            mediaType = if (candidate.isVideo) "video" else "image",
+                            bucketName = "",
+                            labelsText = candidate.aiLabels.joinToString(", "),
+                            dateAddedSec = nowMs / 1000L,
+                            lastScannedMs = nowMs
+                        )
+                    }
+                    CoroutineScope(Dispatchers.IO).launch {
+                        AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
+                    }
+
+                    for (scene in scenes) {
+                        val best = bestByScene[scene.index]?.first
+                        if (best == null || best.contentUri.toString() in usedUris) {
+                            details += "दृश्य ${scene.index}: उपयुक्त मीडिया नहीं मिला"
                             continue
                         }
-                        val candidate = best.first
-                        used += candidate.contentUri.toString()
-                        if (candidate.isVideo) {
+                        usedUris += best.contentUri.toString()
+                        if (best.isVideo) {
                             val frameFile = File(cacheDir, "smart_scene_${scene.index}_${System.currentTimeMillis()}.jpg")
                             val retriever = MediaMetadataRetriever()
                             try {
-                                retriever.setDataSource(this, candidate.contentUri)
+                                retriever.setDataSource(this, best.contentUri)
                                 val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                                 val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                                 if (frame != null) {
-                                    FileOutputStream(frameFile).use { it -> frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                                    FileOutputStream(frameFile).use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                                    frame.recycle()
                                     found += Uri.fromFile(frameFile)
-                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम — ${candidate.name}"
-                                } else details += "दृश्य ${scene.index}: वीडियो फ्रेम नहीं पढ़ पाया"
-                            } finally { retriever.release() }
+                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम — ${best.name}"
+                                } else {
+                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम नहीं पढ़ पाया"
+                                }
+                            } finally {
+                                retriever.release()
+                            }
                         } else {
-                            found += candidate.contentUri
-                            val tags = candidate.aiLabels.take(4).joinToString(", ")
-                            details += "दृश्य ${scene.index}: ${candidate.name}" + if (tags.isNotBlank()) " (AI: $tags)" else " (नाम से मिलान)"
+                            found += best.contentUri
+                            val tags = best.aiLabels.take(4).joinToString(", ")
+                            details += "दृश्य ${scene.index}: ${best.name}" + if (tags.isNotBlank()) " (AI: $tags)" else " (नाम से मिलान)"
                         }
                     }
-                } finally { labeler.close() }
+                } finally {
+                    labeler.close()
+                }
             } catch (e: Exception) {
                 runOnUiThread {
-                    AlertDialog.Builder(this).setTitle("Smart Media Finder")
-                        .setMessage(e.message ?: "गैलरी स्कैन नहीं हो सका।")
-                        .setPositiveButton("ठीक है", null).show()
-                    newsVideoMaker()
+                    if (!isFinishing && !isDestroyed) {
+                        AlertDialog.Builder(this).setTitle("Smart Media Finder")
+                            .setMessage(e.message ?: "गैलरी स्कैन नहीं हो सका।")
+                            .setPositiveButton("ठीक है", null).show()
+                        newsVideoMaker()
+                    }
                 }
                 return@Thread
             }
 
             runOnUiThread {
-                newsPhotoUris.clear()
-                newsPhotoUris.addAll(found)
-                val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
-                AlertDialog.Builder(this).setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
-                    .setMessage(report + "\n\nफोटो की वस्तुओं की पहचान ऑन-डिवाइस ML Kit से की गई। अधिकतम हाल की 300 फाइलें विश्लेषित की गईं।")
-                    .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }.show()
+                if (!isFinishing && !isDestroyed) {
+                    newsPhotoUris.clear()
+                    newsPhotoUris.addAll(found)
+                    val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
+                    AlertDialog.Builder(this).setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
+                        .setMessage(report + "\n\nसभी फाइलें ऑन-डिवाइस स्कैन की गईं (whatsapp_save प्राथमिकता के साथ)।")
+                        .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }.show()
+                }
             }
         }.start()
     }
-private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
+
+    private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
         val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(
                 android.Manifest.permission.READ_MEDIA_IMAGES,
@@ -2842,6 +2930,7 @@ private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
             }
         }.start()
     }
+
     private data class GalleryCandidate(
         val contentUri: Uri,
         val name: String,
@@ -2876,7 +2965,7 @@ private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
             "यह", "वह", "एक", "भी", "कर", "रहा", "रही", "रहे", "अनुसार", "तथा",
             "नमस्कार", "देख", "रहे", "आप", "अपडेट", "india", "update"
         )
-        return Regex("[\\\\p{L}\\\\p{N}]{3,}")
+        return Regex("[\\p{L}\\p{N}]{3,}")
             .findAll(text.lowercase(Locale.ROOT))
             .map { it.value }
             .filter { it !in stopWords }
@@ -2905,7 +2994,6 @@ private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
                 val outputName = "AIStudio_News_${System.currentTimeMillis()}.mp4"
                 val outputFile = File(cacheDir, outputName)
 
-                // Offline Hindi narration first, so the visual timeline can match its duration.
                 val narrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.wav")
                 synthesizeHindiNarration(script, narrationFile)
                 val narrationDurationMs = getMediaDurationMs(narrationFile)
@@ -3148,8 +3236,6 @@ private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
                         textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
                         canvas.drawText(headlineText, width * 0.04f, height - bandHeight * 0.62f, textPaint)
 
-                        // Scene-specific caption: every selected image receives the matching
-                        // narration snippet rather than repeating the whole script on every frame.
                         val captionTop = (height * 0.66f).coerceAtLeast(height - bandHeight - height * 0.20f)
                         val captionBottom = height - bandHeight - height * 0.025f
                         val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3179,7 +3265,6 @@ private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
                             smallPaint
                         )
 
-                        // Animated breaking-news ticker at the bottom of every frame.
                         val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
                         val tickerTop = height - tickerHeight
                         val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
