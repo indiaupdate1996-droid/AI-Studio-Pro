@@ -45,6 +45,10 @@ import android.widget.VideoView
 import android.widget.Toast
 import com.squareup.gifencoder.GifEncoder
 import com.squareup.gifencoder.ImageOptions
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.android.gms.tasks.Tasks
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -2435,123 +2439,139 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
 
     /**
-     * Finds local gallery media for each dynamically planned scene.
-     * Uses on-device filename/title keyword matching (no cloud upload).
-     * Images and GIFs are used directly; videos contribute a representative frame.
+     * Scans indexed image/video collections across every available MediaStore volume.
+     * Uses bundled on-device ML Kit image labels first, then filename matching as fallback.
      */
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
         setup("Smart Media Finder")
-        label("Internal Storage और उपलब्ध SD Card volumes स्कैन होंगे। Google Photos/Cloud के लिए ऊपर का चयन बटन इस्तेमाल करें।")
+        label("Internal Storage और SD Card की फोटो/वीडियो स्कैन होंगी। फोटो की वस्तुओं की पहचान फोन पर ही होगी।")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
         Thread {
             val found = mutableListOf<Uri>()
             val details = mutableListOf<String>()
             try {
-                val projection = arrayOf(
-                    MediaStore.Files.FileColumns._ID,
-                    MediaStore.Files.FileColumns.DISPLAY_NAME,
-                    MediaStore.Files.FileColumns.MIME_TYPE,
-                    MediaStore.Files.FileColumns.MEDIA_TYPE
-                )
-                val selection = "(" +
-                    "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR " +
-                    "${MediaStore.Files.FileColumns.MEDIA_TYPE}=?)"
-                val selectionArgs = arrayOf(
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
-                )
                 val candidates = mutableListOf<GalleryCandidate>()
                 val volumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     MediaStore.getExternalVolumeNames(this).toList()
                 } else listOf("external")
+
+                // Query the dedicated image and video collections; do not mix Files IDs
+                // with image/video collection IDs (which can silently point at wrong rows).
                 for (volumeName in volumes) {
-                    val collection = MediaStore.Files.getContentUri(volumeName)
+                    val imageCollection = MediaStore.Images.Media.getContentUri(volumeName)
                     contentResolver.query(
-                        collection, projection, selection, selectionArgs,
-                        "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+                        imageCollection,
+                        arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE),
+                        null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC"
                     )?.use { cursor ->
-                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-                        val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idCol)
-                            val name = cursor.getString(nameCol) ?: continue
-                            val mime = cursor.getString(mimeCol) ?: ""
-                            val mediaType = cursor.getInt(typeCol)
-                            if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
-                                mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
-                                val baseUri = if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
-                                    MediaStore.Video.Media.getContentUri(volumeName)
-                                else MediaStore.Images.Media.getContentUri(volumeName)
-                                candidates += GalleryCandidate(
-                                    contentUri = android.content.ContentUris.withAppendedId(baseUri, id),
-                                    name = name,
-                                    mime = mime,
-                                    isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                                )
-                            }
+                            val name = cursor.getString(nameCol) ?: "Photo $id"
+                            val mime = cursor.getString(mimeCol) ?: "image/*"
+                            candidates.add(GalleryCandidate(
+                                android.content.ContentUris.withAppendedId(imageCollection, id),
+                                name, mime, false
+                            ))
+                        }
+                    }
+                    val videoCollection = MediaStore.Video.Media.getContentUri(volumeName)
+                    contentResolver.query(
+                        videoCollection,
+                        arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.MIME_TYPE),
+                        null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC"
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idCol)
+                            val name = cursor.getString(nameCol) ?: "Video $id"
+                            val mime = cursor.getString(mimeCol) ?: "video/*"
+                            candidates.add(GalleryCandidate(
+                                android.content.ContentUris.withAppendedId(videoCollection, id),
+                                name, mime, true
+                            ))
                         }
                     }
                 }
 
                 if (candidates.isEmpty()) {
-                    throw IllegalStateException("गैलरी में कोई उपलब्ध फोटो या वीडियो नहीं मिला।")
+                    throw IllegalStateException("MediaStore में फोटो/वीडियो नहीं मिले। अगर फाइल अभी कॉपी की है, Gallery/Files में उसे खोलकर कुछ सेकंड बाद फिर स्कैन करें।")
                 }
 
-                // Match each scene to the strongest filename/title keyword overlap.
-                val used = mutableSetOf<String>()
-                for (scene in scenes) {
-                    val queryText = scene.narration + " " + scene.suggestedVisualQuery
-                    val tokens = mediaKeywords(queryText)
-                    val ranked = candidates
-                        .filter { it.contentUri.toString() !in used }
-                        .map { candidate -> candidate to mediaMatchScore(tokens, mediaKeywords(candidate.name)) }
-                        .sortedByDescending { it.second }
-                    val best = ranked.firstOrNull()
-                    if (best == null || best.second <= 0) {
-                        details += "दृश्य ${scene.index}: गैलरी में मिलता-जुलता नाम नहीं मिला"
-                        continue
-                    }
-                    val candidate = best.first
-                    used += candidate.contentUri.toString()
-                    if (candidate.isVideo) {
-                        val frameFile = File(cacheDir, "smart_scene_${scene.index}_${System.currentTimeMillis()}.jpg")
-                        val retriever = MediaMetadataRetriever()
-                        try {
-                            retriever.setDataSource(this, candidate.contentUri)
-                            val duration = retriever.extractMetadata(
-                                MediaMetadataRetriever.METADATA_KEY_DURATION
-                            )?.toLongOrNull() ?: 0L
-                            val frame = retriever.getFrameAtTime(
-                                (duration.coerceAtLeast(1L) * 500L),
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                            )
-                            if (frame != null) {
-                                FileOutputStream(frameFile).use { stream ->
-                                    frame.compress(Bitmap.CompressFormat.JPEG, 90, stream)
-                                }
-                                found += Uri.fromFile(frameFile)
-                                details += "दृश्य ${scene.index}: वीडियो से फ्रेम — ${candidate.name}"
+                val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                try {
+                    // Analyze a bounded recent set to avoid freezing low-memory phones.
+                    val analyzed = candidates.take(300).map { candidate ->
+                        val labels = try {
+                            val image = if (candidate.isVideo) {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(this, candidate.contentUri)
+                                    val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                    val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    if (frame != null) InputImage.fromBitmap(frame, 0) else null
+                                } finally { retriever.release() }
                             } else {
-                                details += "दृश्य ${scene.index}: वीडियो का फ्रेम नहीं पढ़ पाया"
+                                InputImage.fromFilePath(this, candidate.contentUri)
                             }
-                        } finally {
-                            retriever.release()
-                        }
-                    } else {
-                        found += candidate.contentUri
-                        details += "दृश्य ${scene.index}: ${candidate.name}"
+                            if (image == null) emptySet() else Tasks.await(labeler.process(image))
+                                .filter { it.confidence >= 0.45f }
+                                .map { it.text.lowercase(Locale.ROOT) }
+                                .toSet()
+                        } catch (_: Exception) { emptySet<String>() }
+                        candidate.copy(aiLabels = labels)
                     }
-                }
+
+                    val used = mutableSetOf<String>()
+                    for (scene in scenes) {
+                        val sceneTokens = mediaKeywords(scene.narration + " " + scene.suggestedVisualQuery)
+                        val expected = expandHindiVisualTerms(sceneTokens)
+                        val ranked = analyzed.filter { it.contentUri.toString() !in used }
+                            .map { item ->
+                                val aiScore = item.aiLabels.sumOf { label ->
+                                    val labelWords = mediaKeywords(label)
+                                    (labelWords intersect expected).size * 5 + if (label in expected) 4 else 0
+                                }
+                                val nameScore = mediaMatchScore(sceneTokens, mediaKeywords(item.name))
+                                item to (aiScore + nameScore)
+                            }.sortedByDescending { it.second }
+                        val best = ranked.firstOrNull()
+                        if (best == null || best.second <= 0) {
+                            details += "दृश्य ${scene.index}: फोटो की AI पहचान/नाम से उपयुक्त मीडिया नहीं मिला"
+                            continue
+                        }
+                        val candidate = best.first
+                        used += candidate.contentUri.toString()
+                        if (candidate.isVideo) {
+                            val frameFile = File(cacheDir, "smart_scene_${scene.index}_${System.currentTimeMillis()}.jpg")
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(this, candidate.contentUri)
+                                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                if (frame != null) {
+                                    FileOutputStream(frameFile).use { it -> frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                                    found += Uri.fromFile(frameFile)
+                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम — ${candidate.name}"
+                                } else details += "दृश्य ${scene.index}: वीडियो फ्रेम नहीं पढ़ पाया"
+                            } finally { retriever.release() }
+                        } else {
+                            found += candidate.contentUri
+                            val tags = candidate.aiLabels.take(4).joinToString(", ")
+                            details += "दृश्य ${scene.index}: ${candidate.name}" + if (tags.isNotBlank()) " (AI: $tags)" else " (नाम से मिलान)"
+                        }
+                    }
+                } finally { labeler.close() }
             } catch (e: Exception) {
                 runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("Smart Media Finder")
+                    AlertDialog.Builder(this).setTitle("Smart Media Finder")
                         .setMessage(e.message ?: "गैलरी स्कैन नहीं हो सका।")
-                        .setPositiveButton("ठीक है", null)
-                        .show()
+                        .setPositiveButton("ठीक है", null).show()
                     newsVideoMaker()
                 }
                 return@Thread
@@ -2561,11 +2581,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 newsPhotoUris.clear()
                 newsPhotoUris.addAll(found)
                 val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
-                AlertDialog.Builder(this)
-                    .setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
-                    .setMessage(report + "\n\nयह शुरुआती ऑफलाइन मिलान फाइल के नाम/विवरण पर आधारित है; फोटो के अंदर की वस्तुओं की AI पहचान अभी शामिल नहीं है।")
-                    .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }
-                    .show()
+                AlertDialog.Builder(this).setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
+                    .setMessage(report + "\n\nफोटो की वस्तुओं की पहचान ऑन-डिवाइस ML Kit से की गई। अधिकतम हाल की 300 फाइलें विश्लेषित की गईं।")
+                    .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }.show()
             }
         }.start()
     }
@@ -2574,8 +2592,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val contentUri: Uri,
         val name: String,
         val mime: String,
-        val isVideo: Boolean
+        val isVideo: Boolean,
+        val aiLabels: Set<String> = emptySet()
     )
+
+    private fun expandHindiVisualTerms(tokens: Set<String>): Set<String> {
+        val dictionary = mapOf(
+            "किसान" to "farmer", "खेती" to "farm", "फसल" to "crop", "खेत" to "field",
+            "ट्रेन" to "train", "रेलवे" to "train", "रेल" to "train", "बस" to "bus",
+            "कार" to "car", "सड़क" to "road", "हवाई" to "airplane", "विमान" to "airplane",
+            "पुलिस" to "police", "अस्पताल" to "hospital", "डॉक्टर" to "doctor", "मरीज" to "patient",
+            "स्कूल" to "school", "छात्र" to "student", "बच्चे" to "child", "बच्चा" to "child",
+            "महिला" to "woman", "पुरुष" to "man", "परिवार" to "family", "घर" to "house",
+            "संसद" to "parliament", "मंत्री" to "person", "प्रधानमंत्री" to "person", "नेता" to "person",
+            "मोदी" to "person", "बारिश" to "rain", "बाढ़" to "flood", "आग" to "fire",
+            "पानी" to "water", "नदी" to "river", "पहाड़" to "mountain", "जंगल" to "forest",
+            "मोबाइल" to "mobile phone", "फोन" to "mobile phone", "कंप्यूटर" to "computer",
+            "पैसा" to "money", "बैंक" to "bank", "खेल" to "sports", "क्रिकेट" to "cricket",
+            "गाय" to "cow", "कुत्ता" to "dog", "बकरी" to "goat", "पक्षी" to "bird"
+        )
+        val expanded = tokens.toMutableSet()
+        tokens.forEach { token -> dictionary[token]?.let { expanded.addAll(mediaKeywords(it)) } }
+        return expanded
+    }
 
     private fun mediaKeywords(text: String): Set<String> {
         val stopWords = setOf(

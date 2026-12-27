@@ -28,4 +28,6 @@ android {
 
 dependencies {
     implementation("com.squareup:gifencoder:0.10.1")
+    // Bundled on-device image-labeling model; no paid API key or image upload.
+    implementation("com.google.mlkit:image-labeling:17.0.9")
 }
