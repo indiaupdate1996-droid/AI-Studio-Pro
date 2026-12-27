@@ -54,6 +54,9 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
@@ -2412,6 +2415,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     toast("स्क्रिप्ट से दृश्य नहीं बन पाए")
                 } else {
                     findGalleryMediaForScenes(scenes)
+                }
+            }
+        }
+        button("⚡ Room Cache se Fast Match") {
+            val script = scriptInput.text.toString().trim()
+            if (script.isEmpty()) {
+                toast("पहले न्यूज़ स्क्रिप्ट पेस्ट करें")
+            } else {
+                CoroutineScope(Dispatchers.Main).launch {
+                    val results = StudioIntegrationBridge.matchScriptScenes(
+                        context = this@MainActivity,
+                        script = script
+                    )
+                    val summary = results.joinToString("\n\n") { res ->
+                        val top = res.matches.firstOrNull()?.item?.displayName ?: "No cached match"
+                        "दृश्य ${res.scene.index}: $top"
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Room Cache Matches")
+                        .setMessage(summary.ifBlank { "Abhi media_index khali hai." })
+                        .setPositiveButton("ठीक है", null)
+                        .show()
                 }
             }
         }
