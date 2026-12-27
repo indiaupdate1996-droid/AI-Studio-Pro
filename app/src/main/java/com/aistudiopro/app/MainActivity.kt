@@ -2487,6 +2487,13 @@ button("🧪 Debug MediaStore Scanner") {
         label("Internal Storage और SD Card की फोटो/वीडियो स्कैन होंगी। फोटो की वस्तुओं की पहचान फोन पर ही होगी।")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
+        val scanStartMs = System.currentTimeMillis()
+        val dashboardView = TextView(this).apply {
+            textSize = 13f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            text = "Dashboard taiyar ho raha hai..."
+        }
+        base.addView(dashboardView, LinearLayout.LayoutParams(-1, -2))
         Thread {
             val found = mutableListOf<Uri>()
             val details = mutableListOf<String>()
@@ -2542,7 +2549,10 @@ button("🧪 Debug MediaStore Scanner") {
                 if (candidates.isEmpty()) {
                     throw IllegalStateException("MediaStore में फोटो/वीडियो नहीं मिले। अगर फाइल अभी कॉपी की है, Gallery/Files में उसे खोलकर कुछ सेकंड बाद फिर स्कैन करें।")
                 }
-
+val totalPhotos = candidates.count { !it.isVideo }
+        val totalVideos = candidates.count { it.isVideo }
+        val totalCount = candidates.size
+        var processed = 0
                 val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
                 try {
                     // Analyze a bounded recent set to avoid freezing low-memory phones.
@@ -2574,6 +2584,22 @@ button("🧪 Debug MediaStore Scanner") {
                     }
                     analyzed += candidate.copy(aiLabels = labels)
                 }
+                processed += batch.size
+        val nowMs = System.currentTimeMillis()
+        val elapsedSec = ((nowMs - scanStartMs) / 1000L).coerceAtLeast(1L)
+        val remaining = (totalCount - processed).coerceAtLeast(0)
+        val avgMsPerItem = (nowMs - scanStartMs).toDouble() / processed.coerceAtLeast(1)
+        val etaSec = ((remaining * avgMsPerItem) / 1000.0).toLong()
+
+        val dashText = """
+            Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
+            Total: $totalCount (Photo: $totalPhotos, Video: $totalVideos)
+            Scanned: $processed  |  Baaki: $remaining
+        """.trimIndent()
+
+        runOnUiThread {
+            dashboardView.text = dashText
+        }
                 Thread.sleep(80)
             }
                     val nowMs = System.currentTimeMillis()
