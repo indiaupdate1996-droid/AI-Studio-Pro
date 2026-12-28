@@ -2423,24 +2423,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         .setTitle("Room Cache Matches")
                         .setMessage(summary.ifBlank { "Abhi media_index khali hai." })
                         .setPositiveButton("ठीक है") { _, _ ->
-    val pickedUris = linkedSetOf<android.net.Uri>()
-    results.forEach { res ->
-        val rawUri = res.matches
-            .mapNotNull { it.item?.uri }
-            .firstOrNull { uriStr ->
-                android.net.Uri.parse(uriStr) !in pickedUris
-            }
-        if (!rawUri.isNullOrBlank()) {
-            pickedUris.add(android.net.Uri.parse(rawUri))
-        }
-    }
-    if (pickedUris.isNotEmpty()) {
-        newsPhotoUris.clear()
-        newsPhotoUris.addAll(pickedUris)
-    }
+                            val pickedUris = linkedSetOf<android.net.Uri>()
+                            results.forEach { res ->
+                                val rawUri = res.matches
+                                    .mapNotNull { it.item?.uri }
+                                    .firstOrNull { uriStr ->
+                                        android.net.Uri.parse(uriStr) !in pickedUris
+                                    }
+                                if (!rawUri.isNullOrBlank()) {
+                                    pickedUris.add(android.net.Uri.parse(rawUri))
+                                }
+                            }
+                            if (pickedUris.isNotEmpty()) {
+                                newsPhotoUris.clear()
+                                newsPhotoUris.addAll(pickedUris)
+                            }
                         }
-}
-.show()
+                        .show()
+                }
+            }
+        }
         button("🧪 Debug MediaStore Scanner") {
             runDebugMediaStoreScanner()
         }
