@@ -2438,6 +2438,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         newsPhotoUris.clear()
         newsPhotoUris.addAll(pickedUris)
     }
+                        }
 }
 .show()
         button("🧪 Debug MediaStore Scanner") {
@@ -3999,4 +4000,3 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onDestroy()
     }
 }
-        }
