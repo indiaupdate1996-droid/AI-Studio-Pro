@@ -2578,10 +2578,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 // 1) Load existing Room cache once
                 val dao = AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao()
                 val cachedMap = try {
-                    dao.getAll().associateBy { it.uri }
-                } catch (_: Exception) {
-                    emptyMap()
-                }
+    kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+        dao.getAll()
+    }.associateBy { it.uri }
+} catch (_: Exception) {
+    emptyMap()
+}
 
                 val orderedCandidates = candidates.sortedWith(
                     compareByDescending<GalleryCandidate> { it.name.startsWith("[WA]") }
