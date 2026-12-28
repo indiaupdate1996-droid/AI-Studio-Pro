@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.content.Intent
+import android.database.ContentObserver
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -127,10 +128,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val debugScannerRequestCode = 51
     private var pendingDebugScannerAfterPermission = false
 
+    @Volatile
+    private var isBackgroundScanning = false
+
+    @Volatile
+    private var stopScanRequested = false
+    private var backgroundScanThread: Thread? = null
+    private val newPhotoQueue = java.util.Collections.synchronizedList(mutableListOf<Uri>())
+    private var mediaStoreObserver: ContentObserver? = null
+    private var observerRegistered = false
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestStartupPermissions()
+        registerNewImageWatcher()
         tts = TextToSpeech(this, this)
         splashScreen()
     }
@@ -2415,33 +2428,60 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         context = this@MainActivity,
                         script = script
                     )
-                    val summary = results.joinToString("\n\n") { res ->
-                        val top = res.matches.firstOrNull()?.item?.displayName ?: "No cached match"
-                        "दृश्य ${res.scene.index}: $top"
+                    val usedUris = linkedSetOf<String>()
+                    val cachePool = try {
+                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().getAll()
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+
+                    val pickedForScenes = results.map { res ->
+                        val uniqueMatch = res.matches
+                            .mapNotNull { it.item }
+                            .firstOrNull { item ->
+                                item.uri.isNotBlank() && item.uri !in usedUris
+                            }
+                        val fallbackItem = cachePool.firstOrNull { row ->
+                            row.uri.isNotBlank() && row.uri !in usedUris
+                        }
+                        val chosenUri = uniqueMatch?.uri ?: fallbackItem?.uri
+                        val chosenName = uniqueMatch?.displayName
+                            ?: fallbackItem?.displayName
+                            ?: "No cached match"
+                        if (!chosenUri.isNullOrBlank()) {
+                            usedUris += chosenUri
+                        }
+                        Triple(res.scene.index, chosenName, chosenUri)
+                    }
+
+                    val summary = pickedForScenes.joinToString("\n\n") { (idx, name, _) ->
+                        "दृश्य $idx: $name"
                     }
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Room Cache Matches")
                         .setMessage(summary.ifBlank { "Abhi media_index khali hai." })
                         .setPositiveButton("ठीक है") { _, _ ->
-                            val pickedUris = linkedSetOf<android.net.Uri>()
-                            results.forEach { res ->
-                                val rawUri = res.matches
-                                    .mapNotNull { it.item?.uri }
-                                    .firstOrNull { uriStr ->
-                                        android.net.Uri.parse(uriStr) !in pickedUris
-                                    }
-                                if (!rawUri.isNullOrBlank()) {
-                                    pickedUris.add(android.net.Uri.parse(rawUri))
-                                }
-                            }
-                            if (pickedUris.isNotEmpty()) {
+                            val uris = pickedForScenes
+                                .mapNotNull { it.third }
+                                .map { Uri.parse(it) }
+                                .distinct()
+                            if (uris.isNotEmpty()) {
                                 newsPhotoUris.clear()
-                                newsPhotoUris.addAll(pickedUris)
+                                newsPhotoUris.addAll(uris)
+                                toast("${uris.size} अलग-अलग दृश्य set हो गए")
+                                newsVideoMaker()
+                            } else {
+                                toast("Cache se कोई URI नहीं मिला")
                             }
                         }
                         .show()
                 }
             }
+        }
+        button("⏹ Stop Background Scan") {
+            stopContinuousScanner()
         }
         button("🧪 Debug MediaStore Scanner") {
             runDebugMediaStoreScanner()
@@ -2472,7 +2512,184 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
      * Prioritizes whatsapp_save, downsamples images for ML Kit, skips heavy video decoding
      * during bulk scan, and shows live dashboard + matches.
      */
+    private fun requestStartupPermissions() {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed += android.Manifest.permission.READ_MEDIA_IMAGES
+            needed += android.Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            needed += android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        needed += android.Manifest.permission.RECORD_AUDIO
+        val missing = needed.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 49)
+        }
+    }
+
+    private fun registerNewImageWatcher() {
+        if (observerRegistered) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                super.onChange(selfChange, uri)
+                if (stopScanRequested) return
+                val targetUri = uri ?: MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                synchronized(newPhotoQueue) {
+                    if (targetUri.toString() !in newPhotoQueue.map { it.toString() }) {
+                        newPhotoQueue.add(targetUri)
+                    }
+                }
+                if (!isBackgroundScanning) {
+                    startContinuousScanner(emptyList())
+                }
+            }
+        }
+        try {
+            contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer
+            )
+            mediaStoreObserver = observer
+            observerRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopContinuousScanner() {
+        stopScanRequested = true
+        isBackgroundScanning = false
+        toast("Background scan band kar diya gaya")
+    }
+
+    private fun startContinuousScanner(scenes: List<NewsScene>) {
+        if (isBackgroundScanning) return
+        stopScanRequested = false
+        isBackgroundScanning = true
+        backgroundScanThread = Thread {
+            try {
+                val dao = AiStudioDatabase.getInstance(applicationContext).mediaIndexDao()
+                val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                try {
+                    while (!stopScanRequested) {
+                        val cachedRows = try {
+                            kotlinx.coroutines.runBlocking(Dispatchers.IO) { dao.getAll() }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        val cachedByUri = cachedRows.associateBy { it.uri }
+                        val cachedByName = cachedRows.associateBy { it.displayName.lowercase(Locale.ROOT) }
+
+                        val pending = mutableListOf<Uri>()
+                        synchronized(newPhotoQueue) {
+                            pending.addAll(newPhotoQueue)
+                            newPhotoQueue.clear()
+                        }
+
+                        val candidates = if (pending.isNotEmpty()) {
+                            pending.filter { it != MediaStore.Images.Media.EXTERNAL_CONTENT_URI }
+                        } else {
+                            queryRecentImageUris(limit = 250)
+                        }
+
+                        val batchRows = mutableListOf<MediaIndexEntity>()
+                        for (uri in candidates) {
+                            if (stopScanRequested) break
+                            val name = queryDisplayName(uri) ?: uri.lastPathSegment ?: "img"
+                            val existing = cachedByUri[uri.toString()] ?: cachedByName[name.lowercase(Locale.ROOT)]
+                            if (existing != null && existing.labelsText.isNotBlank()) continue
+
+                            val labels = try {
+                                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                                val bmp = contentResolver.openInputStream(uri)?.use {
+                                    BitmapFactory.decodeStream(it, null, opts)
+                                }
+                                if (bmp != null) {
+                                    try {
+                                        val image = InputImage.fromBitmap(bmp, 0)
+                                        Tasks.await(labeler.process(image))
+                                            .filter { it.confidence >= 0.35f }
+                                            .map { it.text.lowercase(Locale.ROOT) }
+                                            .distinct()
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+
+                            if (labels.isNotEmpty()) {
+                                val nowMs = System.currentTimeMillis()
+                                batchRows += MediaIndexEntity(
+                                    uri = uri.toString(),
+                                    displayName = name,
+                                    mediaType = "image",
+                                    bucketName = "",
+                                    labelsText = labels.joinToString(", "),
+                                    dateAddedSec = nowMs / 1000L,
+                                    lastScannedMs = nowMs
+                                )
+                            }
+                        }
+
+                        if (batchRows.isNotEmpty()) {
+                            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                                dao.upsertAll(batchRows)
+                            }
+                        }
+
+                        var waited = 0
+                        while (!stopScanRequested && waited < 15_000) {
+                            if (newPhotoQueue.isNotEmpty()) break
+                            Thread.sleep(500)
+                            waited += 500
+                        }
+                    }
+                } finally {
+                    labeler.close()
+                }
+            } finally {
+                isBackgroundScanning = false
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun queryRecentImageUris(limit: Int): List<Uri> {
+        val result = mutableListOf<Uri>()
+        val volumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.getExternalVolumeNames(this).toList()
+        } else {
+            listOf("external")
+        }
+        for (vol in volumes) {
+            val col = MediaStore.Images.Media.getContentUri(vol)
+            contentResolver.query(
+                col,
+                arrayOf(MediaStore.Images.Media._ID),
+                null,
+                null,
+                "${MediaStore.Images.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                while (cursor.moveToNext() && result.size < limit) {
+                    val id = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                    if (id >= 0) result += android.content.ContentUris.withAppendedId(col, id)
+                }
+            }
+        }
+        return result
+    }
+
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
+        startContinuousScanner(scenes)
         setup("Smart Media Finder")
         label("Cache-first scan: pehle purane AI labels se fast match, sirf nayi photos par ML Kit.")
         val progress = ProgressBar(this)
@@ -4020,6 +4237,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         samplePlayer = null
         tts?.stop()
         tts?.shutdown()
+        try {
+            mediaStoreObserver?.let { contentResolver.unregisterContentObserver(it) }
+        } catch (_: Exception) {
+        }
+        mediaStoreObserver = null
+        observerRegistered = false
+        stopScanRequested = true
         super.onDestroy()
     }
 }
