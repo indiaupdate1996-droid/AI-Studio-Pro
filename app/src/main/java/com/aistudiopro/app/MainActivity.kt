@@ -2458,7 +2458,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
      */
     private fun findGalleryMediaForScenes(scenes: List<NewsScene>) {
         setup("Smart Media Finder")
-        label("Internal Storage और SD Card की फोटो/वीडियो स्कैन होंगी। AI डायग्नोस्टिक्स और Live Matches नीचे दिखेंगे।")
+        label("Cache-first scan: pehle purane AI labels se fast match, sirf nayi photos par ML Kit.")
         val progress = ProgressBar(this)
         base.addView(progress, LinearLayout.LayoutParams(-1, -2))
 
@@ -2468,21 +2468,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.WHITE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(Color.rgb(28, 32, 44))
-            text = "Dashboard taiyar ho raha hai..."
+            text = "Cache load ho raha hai..."
         }
-        base.addView(dashboardView, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(8)
-        })
+        base.addView(dashboardView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         val matchedListView = TextView(this).apply {
             textSize = 12f
             setTextColor(Color.rgb(180, 240, 190))
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            text = "Live Matches: खोज जारी है..."
+            text = "Live Matches: 0 / ${scenes.size}"
         }
-        base.addView(matchedListView, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(8)
-        })
+        base.addView(matchedListView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         Thread {
             val found = mutableListOf<Uri>()
@@ -2576,21 +2572,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
 
                 if (candidates.isEmpty()) {
-                    throw IllegalStateException("MediaStore में फोटो/वीडियो नहीं मिले। अगर फाइल अभी कॉपी की है, Gallery/Files में उसे खोलकर कुछ सेकंड बाद फिर स्कैन करें।")
+                    throw IllegalStateException("MediaStore में फोटो/वीडियो नहीं मिले।")
+                }
+
+                // 1) Load existing Room cache once
+                val dao = AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao()
+                val cachedMap = try {
+                    dao.getAll().associateBy { it.uri }
+                } catch (_: Exception) {
+                    emptyMap()
                 }
 
                 val orderedCandidates = candidates.sortedWith(
                     compareByDescending<GalleryCandidate> { it.name.startsWith("[WA]") }
                         .thenBy { it.isVideo }
                 )
-
-                val totalPhotos = orderedCandidates.count { !it.isVideo }
-                val totalVideos = orderedCandidates.count { it.isVideo }
-                val totalCount = orderedCandidates.size
-                var processed = 0
-                var mlOkCount = 0
-                var mlErrCount = 0
-                var sampleLabel = "-"
 
                 val sceneMeta = scenes.map { scene ->
                     val tokens = mediaKeywords(scene.narration + " " + scene.suggestedVisualQuery)
@@ -2599,27 +2595,55 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 val bestByScene = mutableMapOf<Int, Pair<GalleryCandidate, Int>>()
                 val fallbackPool = mutableListOf<GalleryCandidate>()
-                val usedUris = mutableSetOf<String>()
-
-                val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
                 val analyzed = mutableListOf<GalleryCandidate>()
-                try {
-                    val batchSize = 100
-                    for (batch in orderedCandidates.chunked(batchSize)) {
-                        for (candidate in batch) {
-                            val labels = if (candidate.isVideo) {
-                                emptySet()
-                            } else {
-                                try {
-                                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                    contentResolver.openInputStream(candidate.contentUri)?.use {
-                                        BitmapFactory.decodeStream(it, null, bounds)
-                                    }
-                                    var sample = 1
-                                    while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
-                                        sample *= 2
-                                    }
-                                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val uncachedPhotos = mutableListOf<GalleryCandidate>()
+
+                var cacheHits = 0
+                for (candidate in orderedCandidates) {
+                    val cached = cachedMap[candidate.contentUri.toString()]
+                    val cachedLabels = cached?.labelsText
+                        ?.split(",")
+                        ?.map { it.trim().lowercase(Locale.ROOT) }
+                        ?.filter { it.isNotEmpty() }
+                        ?.toSet()
+                        .orEmpty()
+
+                    if (!candidate.isVideo && cachedLabels.isNotEmpty()) {
+                        cacheHits++
+                        val item = candidate.copy(aiLabels = cachedLabels)
+                        analyzed += item
+                        if (fallbackPool.size < scenes.size * 2) fallbackPool += item
+                        scoreCandidateForScenes(item, sceneMeta, bestByScene)
+                    } else if (!candidate.isVideo) {
+                        uncachedPhotos += candidate
+                    } else {
+                        analyzed += candidate
+                    }
+                }
+
+                // Instant live matches from cache before running ML Kit
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        dashboardView.text = "Cache Hits: $cacheHits | Naye Photos (ML Kit): ${uncachedPhotos.size}"
+                        matchedListView.text = formatLiveMatches(bestByScene, scenes.size, "Cache se match")
+                    }
+                }
+
+                // 2) Run ML Kit ONLY on uncached photos
+                var processed = 0
+                var mlOkCount = 0
+                var mlErrCount = 0
+                var sampleLabel = "-"
+                val totalUncached = uncachedPhotos.size
+                val pendingUpserts = mutableListOf<MediaIndexEntity>()
+
+                if (uncachedPhotos.isNotEmpty()) {
+                    val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                    try {
+                        for (batch in uncachedPhotos.chunked(100)) {
+                            for (candidate in batch) {
+                                val labels = try {
+                                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
                                     val bmp = contentResolver.openInputStream(candidate.contentUri)?.use {
                                         BitmapFactory.decodeStream(it, null, opts)
                                     }
@@ -2641,163 +2665,155 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                             .toSet()
                                     }
                                     mlOkCount++
-                                    if (sampleLabel == "-" && detected.isNotEmpty()) {
-                                        sampleLabel = detected.first()
-                                    }
+                                    if (sampleLabel == "-" && detected.isNotEmpty()) sampleLabel = detected.first()
                                     detected
                                 } catch (_: Exception) {
                                     mlErrCount++
                                     emptySet()
                                 }
-                            }
 
-                            val item = candidate.copy(aiLabels = labels)
-                            analyzed += item
-                            if (!item.isVideo && fallbackPool.size < scenes.size * 2) {
-                                fallbackPool += item
-                            }
+                                val item = candidate.copy(aiLabels = labels)
+                                analyzed += item
+                                if (fallbackPool.size < scenes.size * 2) fallbackPool += item
+                                scoreCandidateForScenes(item, sceneMeta, bestByScene)
 
-                            val nameTokens = mediaKeywords(item.name)
-                            for ((scene, sceneTokens, expected) in sceneMeta) {
-                                val aiScore = item.aiLabels.sumOf { label ->
-                                    val labelWords = mediaKeywords(label)
-                                    (labelWords intersect expected).size * 5 + if (label in expected) 4 else 0
-                                }
-                                val nameScore = mediaMatchScore(sceneTokens, nameTokens)
-                                val waBonus = if (item.name.startsWith("[WA]") && (aiScore > 0 || nameScore > 0)) 2 else 0
-                                val score = aiScore + nameScore + waBonus
-                                val prev = bestByScene[scene.index]
-                                if (score > 0 && (prev == null || score > prev.second)) {
-                                    bestByScene[scene.index] = item to score
+                                if (labels.isNotEmpty()) {
+                                    val nowMs = System.currentTimeMillis()
+                                    pendingUpserts += MediaIndexEntity(
+                                        uri = candidate.contentUri.toString(),
+                                        displayName = candidate.name,
+                                        mediaType = "image",
+                                        bucketName = "",
+                                        labelsText = labels.joinToString(", "),
+                                        dateAddedSec = nowMs / 1000L,
+                                        lastScannedMs = nowMs
+                                    )
                                 }
                             }
+
+                            if (pendingUpserts.isNotEmpty()) {
+                                val batchRows = pendingUpserts.toList()
+                                pendingUpserts.clear()
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    dao.upsertAll(batchRows)
+                                }
+                            }
+
+                            processed += batch.size
+                            val nowMs = System.currentTimeMillis()
+                            val elapsedSec = ((nowMs - scanStartMs) / 1000L).coerceAtLeast(1L)
+                            val remaining = (totalUncached - processed).coerceAtLeast(0)
+                            val avgMs = (nowMs - scanStartMs).toDouble() / processed.coerceAtLeast(1)
+                            val etaSec = ((remaining * avgMs) / 1000.0).toLong()
+
+                            val dashText = """
+                                Cache Skipped: $cacheHits  |  ML Kit Done: $processed/$totalUncached (Baaki: $remaining)
+                                Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
+                                AI OK: $mlOkCount  |  AI Err: $mlErrCount  |  Sample: $sampleLabel
+                            """.trimIndent()
+
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    dashboardView.text = dashText
+                                    matchedListView.text = formatLiveMatches(bestByScene, scenes.size, "Live update")
+                                }
+                            }
+                            Thread.sleep(10)
                         }
-
-                        processed += batch.size
-                        val nowMs = System.currentTimeMillis()
-                        val elapsedSec = ((nowMs - scanStartMs) / 1000L).coerceAtLeast(1L)
-                        val remaining = (totalCount - processed).coerceAtLeast(0)
-                        val avgMsPerItem = (nowMs - scanStartMs).toDouble() / processed.coerceAtLeast(1)
-                        val etaSec = ((remaining * avgMsPerItem) / 1000.0).toLong()
-
-                        val dashText = """
-                            Time: ${elapsedSec / 60}m ${elapsedSec % 60}s  |  ETA: ${etaSec / 60}m ${etaSec % 60}s
-                            Total: $totalCount (Photo: $totalPhotos, Video: $totalVideos)
-                            Scanned: $processed  |  Baaki: $remaining
-                            AI OK: $mlOkCount  |  AI Err: $mlErrCount  |  Sample: $sampleLabel
-                        """.trimIndent()
-
-                        val liveLines = bestByScene.entries
-                            .sortedBy { it.key }
-                            .take(10)
-                            .joinToString("\n") { (idx, pair) ->
-                                val tag = if (pair.first.aiLabels.isNotEmpty())
-                                    " (AI: ${pair.first.aiLabels.take(2).joinToString(",")})"
-                                else " (नाम)"
-                                "• दृश्य $idx: ${pair.first.name}$tag"
-                            }
-
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                dashboardView.text = dashText
-                                matchedListView.text = if (liveLines.isEmpty()) {
-                                    "Live Matches: 0 / ${scenes.size} (AI labels nikal rahe hain...)"
-                                } else {
-                                    "Live Matches (${bestByScene.size}/${scenes.size}):\n$liveLines"
-                                }
-                            }
-                        }
-                        Thread.sleep(15)
+                    } finally {
+                        labeler.close()
                     }
+                }
 
-                    val nowMs = System.currentTimeMillis()
-                    val cacheRows = analyzed
-                        .filter { it.aiLabels.isNotEmpty() || it.isVideo }
-                        .map { candidate ->
-                            MediaIndexEntity(
-                                uri = candidate.contentUri.toString(),
-                                displayName = candidate.name,
-                                mediaType = if (candidate.isVideo) "video" else "image",
-                                bucketName = "",
-                                labelsText = candidate.aiLabels.joinToString(", "),
-                                dateAddedSec = nowMs / 1000L,
-                                lastScannedMs = nowMs
-                            )
+                // 3) Final scene selection + fallback
+                val usedUris = mutableSetOf<String>()
+                var fallbackIdx = 0
+                for (scene in scenes) {
+                    var best = bestByScene[scene.index]?.first
+                    if (best == null || best.contentUri.toString() in usedUris) {
+                        while (fallbackIdx < fallbackPool.size && fallbackPool[fallbackIdx].contentUri.toString() in usedUris) {
+                            fallbackIdx++
                         }
-                    if (cacheRows.isNotEmpty()) {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            AiStudioDatabase.getInstance(this@MainActivity).mediaIndexDao().upsertAll(cacheRows)
-                        }
-                    }
-
-                    var fallbackIdx = 0
-                    for (scene in scenes) {
-                        var best = bestByScene[scene.index]?.first
-                        if (best == null || best.contentUri.toString() in usedUris) {
-                            while (fallbackIdx < fallbackPool.size && fallbackPool[fallbackIdx].contentUri.toString() in usedUris) {
-                                fallbackIdx++
-                            }
-                            best = fallbackPool.getOrNull(fallbackIdx)?.also { fallbackIdx++ }
-                            if (best == null) {
-                                details += "दृश्य ${scene.index}: उपयुक्त मीडिया नहीं मिला"
-                                continue
-                            }
-                            usedUris += best.contentUri.toString()
-                            found += best.contentUri
-                            details += "दृश्य ${scene.index}: ${best.name} (फ़ॉलबैक गैलरी)"
+                        best = fallbackPool.getOrNull(fallbackIdx)?.also { fallbackIdx++ }
+                        if (best == null) {
+                            details += "दृश्य ${scene.index}: उपयुक्त मीडिया नहीं मिला"
                             continue
                         }
                         usedUris += best.contentUri.toString()
-                        if (best.isVideo) {
-                            val frameFile = File(cacheDir, "smart_scene_${scene.index}_${System.currentTimeMillis()}.jpg")
-                            val retriever = MediaMetadataRetriever()
-                            try {
-                                retriever.setDataSource(this, best.contentUri)
-                                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                val frame = retriever.getFrameAtTime(duration.coerceAtLeast(1L) * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                if (frame != null) {
-                                    FileOutputStream(frameFile).use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-                                    frame.recycle()
-                                    found += Uri.fromFile(frameFile)
-                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम — ${best.name}"
-                                } else {
-                                    details += "दृश्य ${scene.index}: वीडियो फ्रेम नहीं पढ़ पाया"
-                                }
-                            } finally {
-                                retriever.release()
-                            }
-                        } else {
-                            found += best.contentUri
-                            val tags = best.aiLabels.take(4).joinToString(", ")
-                            details += "दृश्य ${scene.index}: ${best.name}" + if (tags.isNotBlank()) " (AI: $tags)" else " (नाम से मिलान)"
-                        }
+                        found += best.contentUri
+                        details += "दृश्य ${scene.index}: ${best.name} (फ़ॉलबैक गैलरी)"
+                        continue
                     }
-                } finally {
-                    labeler.close()
+                    usedUris += best.contentUri.toString()
+                    found += best.contentUri
+                    val tags = best.aiLabels.take(4).joinToString(", ")
+                    details += "दृश्य ${scene.index}: ${best.name}" + if (tags.isNotBlank()) " (AI: $tags)" else " (नाम से मिलान)"
+                }
+
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        newsPhotoUris.clear()
+                        newsPhotoUris.addAll(found)
+                        val report = if (details.isEmpty()) "कोई मैच नहीं मिला।" else details.joinToString("\n")
+                        AlertDialog.Builder(this)
+                            .setTitle("स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
+                            .setMessage("$report\n\nCache Hits: $cacheHits | Naye ML Kit: $processed")
+                            .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }
+                            .show()
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        AlertDialog.Builder(this).setTitle("Smart Media Finder")
+                        AlertDialog.Builder(this)
+                            .setTitle("Smart Media Finder")
                             .setMessage(e.message ?: "गैलरी स्कैन नहीं हो सका।")
-                            .setPositiveButton("ठीक है", null).show()
+                            .setPositiveButton("ठीक है", null)
+                            .show()
                         newsVideoMaker()
                     }
                 }
-                return@Thread
-            }
-
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    newsPhotoUris.clear()
-                    newsPhotoUris.addAll(found)
-                    val report = if (details.isEmpty()) "कोई मिलती-जुलती मीडिया फाइल नहीं मिली।" else details.joinToString("\n")
-                    AlertDialog.Builder(this).setTitle("गैलरी स्कैन पूरा: ${found.size}/${scenes.size} दृश्य")
-                        .setMessage(report + "\n\nऑन-डिवाइस ML Kit डायग्नोस्टिक्स और फ़ॉलबैक के साथ स्कैन पूरा हुआ।")
-                        .setPositiveButton("ठीक है") { _, _ -> newsVideoMaker() }.show()
-                }
             }
         }.start()
+    }
+
+    private fun scoreCandidateForScenes(
+        item: GalleryCandidate,
+        sceneMeta: List<Triple<NewsScene, Set<String>, Set<String>>>,
+        bestByScene: MutableMap<Int, Pair<GalleryCandidate, Int>>
+    ) {
+        val nameTokens = mediaKeywords(item.name)
+        for ((scene, sceneTokens, expected) in sceneMeta) {
+            val aiScore = item.aiLabels.sumOf { label ->
+                val labelWords = mediaKeywords(label)
+                (labelWords intersect expected).size * 5 + if (label in expected) 4 else 0
+            }
+            val nameScore = mediaMatchScore(sceneTokens, nameTokens)
+            val waBonus = if (item.name.startsWith("[WA]") && (aiScore > 0 || nameScore > 0)) 2 else 0
+            val score = aiScore + nameScore + waBonus
+            val prev = bestByScene[scene.index]
+            if (score > 0 && (prev == null || score > prev.second)) {
+                bestByScene[scene.index] = item to score
+            }
+        }
+    }
+
+    private fun formatLiveMatches(
+        bestByScene: Map<Int, Pair<GalleryCandidate, Int>>,
+        totalScenes: Int,
+        prefix: String
+    ): String {
+        val lines = bestByScene.entries
+            .sortedBy { it.key }
+            .take(10)
+            .joinToString("\n") { (idx, pair) ->
+                val tag = if (pair.first.aiLabels.isNotEmpty())
+                    " (AI: ${pair.first.aiLabels.take(2).joinToString(",")})"
+                else " (नाम)"
+                "• दृश्य $idx: ${pair.first.name}$tag"
+            }
+        return if (lines.isEmpty()) "Live Matches: 0 / $totalScenes ($prefix)"
+        else "Live Matches (${bestByScene.size}/$totalScenes) • $prefix:\n$lines"
     }
 
     private fun runDebugMediaStoreScanner(requestIfMissing: Boolean = true) {
