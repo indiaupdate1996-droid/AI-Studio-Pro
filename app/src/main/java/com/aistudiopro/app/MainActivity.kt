@@ -2422,7 +2422,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Room Cache Matches")
                         .setMessage(summary.ifBlank { "Abhi media_index khali hai." })
-                        .setPositiveButton("ठीक है", null)
+                        .setPositiveButton("ठीक है") { _, _ ->
+    val pickedUris = linkedSetOf<String>()
+    results.forEach { res ->
+        val uri = res.matches
+            .mapNotNull { it.item?.uri }
+            .firstOrNull { it !in pickedUris }
+        if (!uri.isNullOrBlank()) {
+            pickedUris.add(uri)
+        }
+    }
+    if (pickedUris.isNotEmpty()) {
+        newsPhotoUris.clear()
+        newsPhotoUris.addAll(pickedUris)
+    }
                         .show()
                 }
             }
