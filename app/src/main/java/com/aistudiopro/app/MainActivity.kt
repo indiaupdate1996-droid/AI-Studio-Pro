@@ -3061,24 +3061,45 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 val outputName = "AIStudio_News_${System.currentTimeMillis()}.mp4"
                 val outputFile = File(cacheDir, outputName)
-
                 val narrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.wav")
-                synthesizeHindiNarration(script, narrationFile)
-                val narrationDurationMs = getMediaDurationMs(narrationFile)
-                renderSilentMp4(outputFile, width, height, script, headline, narrationDurationMs)
                 val narratedOutput = File(cacheDir, "with_audio_$outputName")
-                muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
-                val saved = saveMp4ToDownloads(narratedOutput, outputName)
+
+                var audioAttached = false
+                var audioNote = "ऑडियो mux नहीं हो सका, वीडियो बिना voiceover के सेव हुआ है।"
+                var durationMs = (newsPhotoUris.size.toLong() * newsPhotoSeconds * 1000L)
+                    .coerceAtLeast(1000L)
+
+                try {
+                    synthesizeHindiNarration(script, narrationFile)
+                    durationMs = getMediaDurationMs(narrationFile)
+                    renderSilentMp4(outputFile, width, height, script, headline, durationMs)
+                    muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
+                    audioAttached = true
+                    audioNote = "हिंदी voiceover फोन के उपलब्ध TTS इंजन से जोड़ा गया है।"
+                } catch (_: Exception) {
+                    if (!outputFile.exists() || outputFile.length() == 0L) {
+                        renderSilentMp4(outputFile, width, height, script, headline, durationMs)
+                    }
+                }
+
+                val finalSource = if (audioAttached && narratedOutput.exists() && narratedOutput.length() > 0L) {
+                    narratedOutput
+                } else {
+                    outputFile
+                }
+
+                val saved = saveMp4ToDownloads(finalSource, outputName)
                 outputFile.delete()
                 narrationFile.delete()
                 narratedOutput.delete()
+
                 runOnUiThread {
                     setup("News Video तैयार है!")
                     label("फाइल: $outputName")
                     label("Resolution: ${width} × ${height}")
                     label("Photos: ${newsPhotoUris.size} | हर फोटो: $newsPhotoSeconds सेकंड")
                     label("स्थान: $saved")
-                    label("हिंदी voiceover फोन के उपलब्ध TTS इंजन से जोड़ा गया है।")
+                    label(audioNote)
                     button("दूसरा वीडियो बनाएँ") { newsVideoMaker() }
                     button("Home") { home() }
                 }
