@@ -3482,13 +3482,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         var muxerStarted = false
         var trackIndex = -1
         val bufferInfo = MediaCodec.BufferInfo()
-        val frameDurationUs = 1_000_000L / fps
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        val isLandscape = width > height
+        val logoSize = (minOf(width, height) * 0.13f).toInt().coerceAtLeast(88)
+        val pad = (width * 0.03f).coerceAtLeast(24f)
+        val logoResId = resources.getIdentifier("india_update_logo", "drawable", packageName)
+        val logoBitmap: Bitmap? = if (logoResId != 0) {
+            val raw = BitmapFactory.decodeResource(resources, logoResId)
+            if (raw != null) {
+                val side = minOf(raw.width, raw.height)
+                val xOff = (raw.width - side) / 2
+                val yOff = (raw.height - side) / 2
+                val square = Bitmap.createBitmap(raw, xOff, yOff, side, side)
+                if (square !== raw) raw.recycle()
+
+                val circleBmp = Bitmap.createBitmap(logoSize, logoSize, Bitmap.Config.ARGB_8888)
+                val cCanvas = Canvas(circleBmp)
+                val cPath = android.graphics.Path().apply {
+                    addCircle(logoSize / 2f, logoSize / 2f, logoSize / 2f, android.graphics.Path.Direction.CW)
+                }
+                cCanvas.clipPath(cPath)
+                cCanvas.drawBitmap(
+                    square,
+                    null,
+                    RectF(0f, 0f, logoSize.toFloat(), logoSize.toFloat()),
+                    paint
+                )
+                square.recycle()
+                circleBmp
+            } else null
+        } else null
+
+        val headlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = (width * 0.045f).coerceAtLeast(28f)
+            textSize = (minOf(width, height) * 0.04f).coerceAtLeast(26f)
             typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
             setShadowLayer(4f, 2f, 2f, Color.BLACK)
+        }
+        val headlineBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 15, 20, 35)
+        }
+        val tickerHeight = (height * 0.048f).toInt().coerceAtLeast(42)
+        val tickerTop = height - tickerHeight
+        val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
+        val tickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = (width * 0.027f).coerceAtLeast(22f)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
 
         fun drainSurfaceEncoder(endOfStream: Boolean) {
@@ -3536,6 +3577,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             var remainingFrames = totalFrames
             val plannedScenes = NewsScriptPlanner.createScenes(script)
             val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
+            val headlineText = headline.take(60)
 
             for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
                 val scene = plannedScenes.getOrNull(
@@ -3579,15 +3621,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val top = (height - drawH) / 2f
                             canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
 
-                            val bandHeight = (height * 0.18f).toInt()
-                            val bandPaint = Paint().apply { color = Color.argb(205, 120, 0, 0) }
-                            canvas.drawRect(0f, height - bandHeight.toFloat(), width.toFloat(), height.toFloat(), bandPaint)
+                            if (logoBitmap != null) {
+                                canvas.drawBitmap(logoBitmap, pad, pad, paint)
+                            }
 
-                            textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
-                            canvas.drawText(headline.take(65), width * 0.04f, height - bandHeight * 0.62f, textPaint)
+                            if (!isLandscape) {
+                                val topBarTop = pad
+                                val topBarBottom = pad + logoSize * 0.78f
+                                val topBarLeft = pad + logoSize + pad * 0.5f
+                                canvas.drawRoundRect(
+                                    RectF(topBarLeft, topBarTop, width - pad, topBarBottom),
+                                    14f, 14f, headlineBg
+                                )
+                                canvas.drawText(
+                                    headlineText,
+                                    topBarLeft + 18f,
+                                    topBarTop + (topBarBottom - topBarTop) * 0.66f,
+                                    headlinePaint
+                                )
+                            } else {
+                                val bottomHeadlineH = (height * 0.075f).toInt().coerceAtLeast(56)
+                                val bottomHeadlineTop = tickerTop - bottomHeadlineH
+                                canvas.drawRect(
+                                    0f, bottomHeadlineTop.toFloat(), width.toFloat(), tickerTop.toFloat(), headlineBg
+                                )
+                                canvas.drawText(
+                                    headlineText,
+                                    pad + 16f,
+                                    bottomHeadlineTop + bottomHeadlineH * 0.66f,
+                                    headlinePaint
+                                )
+                            }
 
-                            val captionTop = (height * 0.66f).coerceAtLeast(height - bandHeight - height * 0.20f)
-                            val captionBottom = height - bandHeight - height * 0.025f
+                            val captionTop = if (!isLandscape) {
+                                (height * 0.68f).coerceAtLeast(pad + logoSize + 24f)
+                            } else {
+                                (height * 0.72f)
+                            }
+                            val captionBottom = captionTop + (height * 0.11f)
                             val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(178, 0, 0, 0) }
                             canvas.drawRoundRect(
                                 RectF(width * 0.035f, captionTop, width * 0.965f, captionBottom),
@@ -3600,21 +3671,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             }
                             canvas.drawText(
                                 "दृश्य ${scene?.index ?: (photoPosition + 1)}",
-                                width * 0.055f, captionTop + (height * 0.045f), sceneLabelPaint
+                                width * 0.055f, captionTop + (height * 0.04f), sceneLabelPaint
                             )
-                            val smallPaint = Paint(textPaint).apply { textSize = (width * 0.028f).coerceAtLeast(21f) }
-                            val caption = if (sceneCaption.length > 105) sceneCaption.take(102).trimEnd() + "…" else sceneCaption
-                            canvas.drawText(caption, width * 0.055f, captionTop + (height * 0.095f), smallPaint)
-
-                            val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
-                            val tickerTop = height - tickerHeight
-                            val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
-                            canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
-                            val tickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.BLACK
-                                textSize = (width * 0.027f).coerceAtLeast(22f)
-                                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                            val smallPaint = Paint(headlinePaint).apply {
+                                textSize = (width * 0.026f).coerceAtLeast(20f)
                             }
+                            val caption = if (sceneCaption.length > 95) sceneCaption.take(92).trimEnd() + "…" else sceneCaption
+                            canvas.drawText(caption, width * 0.055f, captionTop + (height * 0.085f), smallPaint)
+
+                            canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
                             val tickerWidth = tickerPaint.measureText(tickerText)
                             val elapsedSeconds = frameIndex.toFloat() / fps
                             val tickerX = width - ((elapsedSeconds * width * 0.22f) % (tickerWidth + width))
@@ -3645,6 +3710,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try { encoder.stop() } catch (_: Exception) {}
             encoder.release()
             try { inputSurface?.release() } catch (_: Exception) {}
+            try { logoBitmap?.recycle() } catch (_: Exception) {}
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             muxer?.release()
         }
