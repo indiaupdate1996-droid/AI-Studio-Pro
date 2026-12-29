@@ -137,7 +137,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val newPhotoQueue = java.util.Collections.synchronizedList(mutableListOf<Uri>())
     private var mediaStoreObserver: ContentObserver? = null
     private var observerRegistered = false
-
+    
+@Volatile
+    private var lastAiStatus: String = "Not attempted"
+    
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
