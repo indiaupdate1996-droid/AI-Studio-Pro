@@ -3470,14 +3470,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             else -> 5_000_000
         }
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
         val encoder = MediaCodec.createEncoderByType(mime)
+        var inputSurface: android.view.Surface? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
@@ -3491,143 +3491,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setShadowLayer(4f, 2f, 2f, Color.BLACK)
         }
 
-        try {
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoder.start()
-            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-            var frameIndex = 0
-            val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
-            val framesPerPhoto = totalFrames / newsPhotoUris.size
-            var remainingFrames = totalFrames
-            val plannedScenes = NewsScriptPlanner.createScenes(script)
-            val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
-            for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
-                val scene = plannedScenes.getOrNull(
-                    (photoPosition * plannedScenes.size / newsPhotoUris.size)
-                        .coerceIn(0, (plannedScenes.size - 1).coerceAtLeast(0))
-                )
-                val sceneCaption = scene?.narration?.replace(Regex("\\s+"), " ")?.trim()
-                    ?: script.replace('\n', ' ').take(120)
-                val bitmap = contentResolver.openInputStream(photoUri)?.use {
-                    BitmapFactory.decodeStream(it)
-                } ?: throw Exception("एक फोटो पढ़ी नहीं जा सकी")
-
-                try {
-                    val photoFrames = if (photoPosition == newsPhotoUris.lastIndex) {
-                        remainingFrames
-                    } else {
-                        minOf(framesPerPhoto, remainingFrames)
-                    }
-                    remainingFrames -= photoFrames
-                    for (localFrame in 0 until photoFrames) {
-                        val progress = localFrame.toFloat() / photoFrames.coerceAtLeast(1)
-                        val zoom = 1.0f + 0.06f * progress
-                        val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(frame)
-                        canvas.drawColor(Color.BLACK)
-
-                        val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) * zoom
-                        val drawW = bitmap.width * scale
-                        val drawH = bitmap.height * scale
-                        val left = (width - drawW) / 2f
-                        val top = (height - drawH) / 2f
-                        canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
-
-                        val bandHeight = (height * 0.18f).toInt()
-                        val bandPaint = Paint().apply { color = Color.argb(205, 120, 0, 0) }
-                        canvas.drawRect(0f, height - bandHeight.toFloat(), width.toFloat(), height.toFloat(), bandPaint)
-
-                        val headlineText = headline.take(65)
-                        textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
-                        canvas.drawText(headlineText, width * 0.04f, height - bandHeight * 0.62f, textPaint)
-
-                        val captionTop = (height * 0.66f).coerceAtLeast(height - bandHeight - height * 0.20f)
-                        val captionBottom = height - bandHeight - height * 0.025f
-                        val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.argb(178, 0, 0, 0)
-                        }
-                        canvas.drawRoundRect(
-                            RectF(width * 0.035f, captionTop, width * 0.965f, captionBottom),
-                            14f, 14f, captionBg
-                        )
-                        val sceneLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.YELLOW
-                            textSize = (width * 0.025f).coerceAtLeast(20f)
-                            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                        }
-                        canvas.drawText(
-                            "दृश्य ${scene?.index ?: (photoPosition + 1)}",
-                            width * 0.055f, captionTop + (height * 0.045f), sceneLabelPaint
-                        )
-                        val smallPaint = Paint(textPaint).apply {
-                            textSize = (width * 0.028f).coerceAtLeast(21f)
-                        }
-                        val caption = if (sceneCaption.length > 105) sceneCaption.take(102).trimEnd() + "…" else sceneCaption
-                        canvas.drawText(
-                            caption,
-                            width * 0.055f,
-                            captionTop + (height * 0.095f),
-                            smallPaint
-                        )
-
-                        val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
-                        val tickerTop = height - tickerHeight
-                        val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
-                        canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
-                        val tickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.BLACK
-                            textSize = (width * 0.027f).coerceAtLeast(22f)
-                            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                        }
-                        val tickerWidth = tickerPaint.measureText(tickerText)
-                        val elapsedSeconds = frameIndex.toFloat() / fps
-                        val tickerX = width - ((elapsedSeconds * width * 0.22f) % (tickerWidth + width))
-                        canvas.save()
-                        canvas.clipRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat())
-                        canvas.drawText(tickerText, tickerX, height - tickerHeight * 0.28f, tickerPaint)
-                        canvas.drawText(tickerText, tickerX + tickerWidth + width * 0.35f,
-                            height - tickerHeight * 0.28f, tickerPaint)
-                        canvas.restore()
-
-                        val inputIndex = encoder.dequeueInputBuffer(10_000)
-                        if (inputIndex >= 0) {
-                            val input = encoder.getInputBuffer(inputIndex)
-                                ?: throw Exception("Encoder input buffer उपलब्ध नहीं है")
-                            input.clear()
-                            argbBitmapToYuv420(frame, input, width, height)
-                            encoder.queueInputBuffer(
-                                inputIndex, 0, input.position(),
-                                frameIndex * frameDurationUs, 0
-                            )
-                            frameIndex++
-                        }
-                        frame.recycle()
-
-                        drainEncoder(encoder, bufferInfo, muxer, muxerStarted, trackIndex) { index ->
-                            if (!muxerStarted) {
-                                trackIndex = muxer!!.addTrack(index)
-                                muxer!!.start()
-                                muxerStarted = true
-                            }
-                        }
-                    }
-                } finally {
-                    bitmap.recycle()
-                }
-            }
-
-            val eosIndex = encoder.dequeueInputBuffer(10_000)
-            if (eosIndex >= 0) {
-                encoder.queueInputBuffer(
-                    eosIndex, 0, 0, frameIndex * frameDurationUs,
-                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                )
+        fun drainSurfaceEncoder(endOfStream: Boolean) {
+            if (endOfStream) {
+                encoder.signalEndOfInputStream()
             }
             while (true) {
                 val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000)
                 when {
-                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (!endOfStream) return
+                    }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             trackIndex = muxer!!.addTrack(encoder.outputFormat)
@@ -3638,78 +3511,143 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     outIndex >= 0 -> {
                         val encoded = encoder.getOutputBuffer(outIndex)
                         if (encoded != null && bufferInfo.size > 0 && muxerStarted && trackIndex >= 0) {
-                            encoded.position(bufferInfo.offset)
-                            encoded.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer!!.writeSampleData(trackIndex, encoded, bufferInfo)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                encoded.position(bufferInfo.offset)
+                                encoded.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer!!.writeSampleData(trackIndex, encoded, bufferInfo)
+                            }
                         }
                         encoder.releaseOutputBuffer(outIndex, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
                     }
                 }
             }
+        }
+
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            inputSurface = encoder.createInputSurface()
+            encoder.start()
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            var frameIndex = 0
+            val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
+            val framesPerPhoto = (totalFrames / newsPhotoUris.size.coerceAtLeast(1)).coerceAtLeast(1)
+            var remainingFrames = totalFrames
+            val plannedScenes = NewsScriptPlanner.createScenes(script)
+            val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
+
+            for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
+                val scene = plannedScenes.getOrNull(
+                    (photoPosition * plannedScenes.size / newsPhotoUris.size.coerceAtLeast(1))
+                        .coerceIn(0, (plannedScenes.size - 1).coerceAtLeast(0))
+                )
+                val sceneCaption = scene?.narration?.replace(Regex("\\s+"), " ")?.trim()
+                    ?: script.replace('\n', ' ').take(120)
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > height * 2) sample *= 2
+                val bitmap = contentResolver.openInputStream(photoUri)?.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) })
+                } ?: continue
+
+                try {
+                    val photoFrames = if (photoPosition == newsPhotoUris.lastIndex) {
+                        remainingFrames
+                    } else {
+                        minOf(framesPerPhoto, remainingFrames)
+                    }
+                    remainingFrames -= photoFrames
+
+                    for (localFrame in 0 until photoFrames) {
+                        val progress = localFrame.toFloat() / photoFrames.coerceAtLeast(1)
+                        val zoom = 1.0f + 0.06f * progress
+                        val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            inputSurface.lockHardwareCanvas()
+                        } else {
+                            inputSurface.lockCanvas(null)
+                        }
+                        try {
+                            canvas.drawColor(Color.BLACK)
+
+                            val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) * zoom
+                            val drawW = bitmap.width * scale
+                            val drawH = bitmap.height * scale
+                            val left = (width - drawW) / 2f
+                            val top = (height - drawH) / 2f
+                            canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
+
+                            val bandHeight = (height * 0.18f).toInt()
+                            val bandPaint = Paint().apply { color = Color.argb(205, 120, 0, 0) }
+                            canvas.drawRect(0f, height - bandHeight.toFloat(), width.toFloat(), height.toFloat(), bandPaint)
+
+                            textPaint.textSize = (width * 0.045f).coerceAtLeast(28f)
+                            canvas.drawText(headline.take(65), width * 0.04f, height - bandHeight * 0.62f, textPaint)
+
+                            val captionTop = (height * 0.66f).coerceAtLeast(height - bandHeight - height * 0.20f)
+                            val captionBottom = height - bandHeight - height * 0.025f
+                            val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(178, 0, 0, 0) }
+                            canvas.drawRoundRect(
+                                RectF(width * 0.035f, captionTop, width * 0.965f, captionBottom),
+                                14f, 14f, captionBg
+                            )
+                            val sceneLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.YELLOW
+                                textSize = (width * 0.025f).coerceAtLeast(20f)
+                                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                            }
+                            canvas.drawText(
+                                "दृश्य ${scene?.index ?: (photoPosition + 1)}",
+                                width * 0.055f, captionTop + (height * 0.045f), sceneLabelPaint
+                            )
+                            val smallPaint = Paint(textPaint).apply { textSize = (width * 0.028f).coerceAtLeast(21f) }
+                            val caption = if (sceneCaption.length > 105) sceneCaption.take(102).trimEnd() + "…" else sceneCaption
+                            canvas.drawText(caption, width * 0.055f, captionTop + (height * 0.095f), smallPaint)
+
+                            val tickerHeight = (height * 0.055f).toInt().coerceAtLeast(48)
+                            val tickerTop = height - tickerHeight
+                            val tickerBg = Paint().apply { color = Color.rgb(245, 190, 0) }
+                            canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
+                            val tickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.BLACK
+                                textSize = (width * 0.027f).coerceAtLeast(22f)
+                                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                            }
+                            val tickerWidth = tickerPaint.measureText(tickerText)
+                            val elapsedSeconds = frameIndex.toFloat() / fps
+                            val tickerX = width - ((elapsedSeconds * width * 0.22f) % (tickerWidth + width))
+                            canvas.save()
+                            canvas.clipRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat())
+                            canvas.drawText(tickerText, tickerX, height - tickerHeight * 0.28f, tickerPaint)
+                            canvas.drawText(
+                                tickerText,
+                                tickerX + tickerWidth + width * 0.35f,
+                                height - tickerHeight * 0.28f,
+                                tickerPaint
+                            )
+                            canvas.restore()
+                        } finally {
+                            inputSurface.unlockCanvasAndPost(canvas)
+                        }
+                        frameIndex++
+                        drainSurfaceEncoder(endOfStream = false)
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+
+            drainSurfaceEncoder(endOfStream = true)
             if (!muxerStarted) throw Exception("MP4 encoder ने कोई video track नहीं बनाया")
         } finally {
             try { encoder.stop() } catch (_: Exception) {}
             encoder.release()
+            try { inputSurface?.release() } catch (_: Exception) {}
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             muxer?.release()
         }
-    }
-
-    private fun drainEncoder(
-        encoder: MediaCodec,
-        info: MediaCodec.BufferInfo,
-        muxer: MediaMuxer?,
-        muxerStarted: Boolean,
-        trackIndex: Int,
-        onFormat: (MediaFormat) -> Unit
-    ) {
-        while (true) {
-            val index = encoder.dequeueOutputBuffer(info, 0)
-            when {
-                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
-                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormat(encoder.outputFormat)
-                index >= 0 -> {
-                    val buffer = encoder.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0 && muxer != null && muxerStarted && trackIndex >= 0) {
-                        buffer.position(info.offset)
-                        buffer.limit(info.offset + info.size)
-                        try { muxer.writeSampleData(trackIndex, buffer, info) } catch (_: Exception) {}
-                    }
-                    encoder.releaseOutputBuffer(index, false)
-                }
-            }
-        }
-    }
-
-    private fun argbBitmapToYuv420(bitmap: Bitmap, output: ByteBuffer, width: Int, height: Int) {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val frameSize = width * height
-        val ySize = frameSize
-        val uvSize = frameSize / 4
-        val yuv = ByteArray(frameSize + 2 * uvSize)
-        var yIndex = 0
-        var uIndex = ySize
-        var vIndex = ySize + uvSize
-
-        for (row in 0 until height) {
-            for (col in 0 until width) {
-                val c = pixels[row * width + col]
-                val r = Color.red(c)
-                val g = Color.green(c)
-                val b = Color.blue(c)
-                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                yuv[yIndex++] = y.coerceIn(0, 255).toByte()
-                if (row % 2 == 0 && col % 2 == 0) {
-                    yuv[uIndex++] = u.coerceIn(0, 255).toByte()
-                    yuv[vIndex++] = v.coerceIn(0, 255).toByte()
-                }
-            }
-        }
-        output.put(yuv)
     }
 
     private fun saveMp4ToDownloads(source: File, fileName: String): String {
