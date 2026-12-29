@@ -3568,8 +3568,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 android.text.StaticLayout.Builder.obtain(text, 0, text.length, captionTextPaint, safeWidth)
                     .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(4f, 1.12f)
-                    .setMaxLines(3)
+                    .setLineSpacing(6f, 1.15f)
+                    .setMaxLines(4)
                     .setEllipsize(android.text.TextUtils.TruncateAt.END)
                     .build()
             } else {
@@ -3579,8 +3579,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     captionTextPaint,
                     safeWidth,
                     android.text.Layout.Alignment.ALIGN_NORMAL,
-                    1.12f,
-                    4f,
+                    1.15f,
+                    6f,
                     false
                 )
             }
