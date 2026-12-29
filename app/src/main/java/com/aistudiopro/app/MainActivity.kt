@@ -3741,7 +3741,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val activeTickerTop = if (!isLandscape) pad else tickerTop.toFloat()
                             val activeTickerBottom = activeTickerTop + tickerHeight.toFloat()
 
-                            // Logo: 9:16 mein ticker ke just neeche, 16:9 mein top-left
                             val logoY = if (!isLandscape) {
                                 activeTickerBottom + tickerGap
                             } else {
@@ -3751,7 +3750,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 canvas.drawBitmap(logoBitmap, pad, logoY, paint)
                             }
 
-                            // 16:9 mein bottom headline bar (9:16 mein top bar/dark patti hata di)
                             val bottomHeadlineH = (height * 0.072f).toInt().coerceAtLeast(54)
                             val bottomHeadlineTop = activeTickerTop - bottomHeadlineH
                             if (isLandscape) {
@@ -3766,7 +3764,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 )
                             }
 
-                            // Caption box: dono ratios mein overlap se bachne ke liye clamp
                             val minCaptionTop = if (!isLandscape) {
                                 logoY + logoSize + pad * 0.6f
                             } else {
@@ -3795,7 +3792,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             captionLayout.draw(canvas)
                             canvas.restore()
 
-                            // BREAKING NEWS Ticker (9:16 -> top, 16:9 -> bottom)
                             val badgeW = (tickerPaint.measureText("BREAKING NEWS") + 36f).coerceAtLeast(180f)
                             val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 20, 28) }
                             val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3834,6 +3830,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 } finally {
                     bitmap.recycle()
                 }
+            } // <-- for (photoPosition in 0 until photoCount) band hona zaroori hai
 
             drainSurfaceEncoder(endOfStream = true)
             if (!muxerStarted) throw Exception("MP4 encoder ने कोई video track नहीं बनाया")
@@ -3845,6 +3842,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             muxer?.release()
         }
+    }
     }
 
     private fun getSceneImageUri(
