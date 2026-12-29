@@ -25,3 +25,11 @@ This update adds a practical first editing workflow while preserving the existin
 5. Download the `AI-Studio-Pro-debug-apk` artifact and install `app-debug.apk`.
 
 Build and device testing must be completed by GitHub Actions and on the target phone. This source package has not been compiled in this environment.
+
+## Free AI image generation fallback (experimental)
+
+The news-video scene image pipeline now tries the volunteer-powered AI Horde API first using its documented anonymous key, then falls back to the existing Pollinations public routes, and finally creates the local news-card bitmap if remote generation is unavailable. AI Horde is free to use, but anonymous requests have the lowest queue priority; generation can be slow or time out when no compatible volunteer worker is available. A registered free AI Horde key can improve queue priority, but should be stored securely and never committed to source control.
+
+Pollinations endpoints and model availability/rate limits can change; this fallback is best-effort and is not guaranteed to be free or continuously available. NVIDIA API Catalog trial access is for testing/evaluation and must not be treated as a free production backend. Cloudflare Workers AI has a daily free Neurons allowance, but production integration should be routed through a Cloudflare Worker that stores the account token as a server-side secret; do not put Cloudflare API tokens in the Android APK.
+
+This update has not been built with Android Gradle Plugin in this environment. Run the repository's GitHub Actions APK workflow before installing the APK, and inspect build logs for any dependency or Kotlin compiler issues.
