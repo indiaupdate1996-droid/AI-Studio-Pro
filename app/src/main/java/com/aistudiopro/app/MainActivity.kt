@@ -3017,6 +3017,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         sceneMeta: List<Triple<NewsScene, Set<String>, Set<String>>>,
         bestByScene: MutableMap<Int, Pair<GalleryCandidate, Int>>
     ) {
+        val lowerName = item.name.lowercase(Locale.ROOT)
+        val blockedWords = listOf(
+            "screenshot", "screen_shot", "status", "bhajan", "hanuman",
+            "shiva", "krishna", "god", "temple", "quote", "shayari",
+            "goodmorning", "good_morning", "festival", "meme", "sticker", "wallpaper"
+        )
+        val hasBlockedName = blockedWords.any { lowerName.contains(it) }
+        val hasBlockedLabel = item.aiLabels.any { lbl ->
+            blockedWords.any { lbl.contains(it) } || lbl.contains("deity") || lbl.contains("poster") || lbl.contains("text")
+        }
+        if (hasBlockedName || hasBlockedLabel) return
+
         val nameTokens = mediaKeywords(item.name)
         for ((scene, sceneTokens, expected) in sceneMeta) {
             val aiScore = item.aiLabels.sumOf { label ->
@@ -3027,7 +3039,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val waBonus = if (item.name.startsWith("[WA]") && (aiScore > 0 || nameScore > 0)) 2 else 0
             val score = aiScore + nameScore + waBonus
             val prev = bestByScene[scene.index]
-            if (score > 0 && (prev == null || score > prev.second)) {
+            if (score >= 4 && (prev == null || score > prev.second)) {
                 bestByScene[scene.index] = item to score
             }
         }
