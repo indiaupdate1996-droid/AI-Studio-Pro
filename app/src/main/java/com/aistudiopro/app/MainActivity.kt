@@ -3843,7 +3843,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             muxer?.release()
         }
     }
-    }
 
     private fun getSceneImageUri(
         sceneIndex: Int,
