@@ -63,7 +63,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var base: LinearLayout
     private var currentScreen: String = "AI Studio Pro"
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    @Volatile private var ttsReady = false
     private val splashHandler = Handler(Looper.getMainLooper())
     private val splashRunnable = Runnable {
         if (!isFinishing && currentScreen == "Splash") {
@@ -79,6 +79,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var newsPhotoSeconds: Int = 4
     private var newsRatio: String = "9:16"
     private var newsHeadline: String = "India Update"
+    private var newsVisualStyle: String = "TV News"
     private var talkingPhotoImageUri: Uri? = null
     private var talkingPhotoAudioUri: Uri? = null
     private var talkingPhotoImageName: String? = null
@@ -2340,6 +2341,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             startActivityForResult(intent, newsPhotosRequest)
         }
 
+        label("वीडियो स्टाइल:")
+        listOf("TV News", "Cinematic Documentary").forEach { style ->
+            button(if (newsVisualStyle == style) "✓ $style" else style) {
+                newsVisualStyle = style
+                newsVideoMaker()
+            }
+        }
+
         label("हर फोटो की अवधि:")
         listOf(3, 4, 5, 6, 8).forEach { seconds ->
             button(if (newsPhotoSeconds == seconds) "✓ $seconds सेकंड" else "$seconds सेकंड") {
@@ -2490,7 +2499,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runDebugMediaStoreScanner()
         }
         label("चुनी हुई सेटिंग: $newsRatio | हर फोटो $newsPhotoSeconds सेकंड")
-        label("यह संस्करण फोटो, हल्का zoom, हेडलाइन और स्क्रिप्ट टेक्स्ट के साथ MP4 बनाएगा। अभी वीडियो में आवाज़ शामिल नहीं है।")
+        label("Auto Hindi Voiceover • Smart Scene Visuals • Realistic Camera Motion • News Graphics • 9:16 / 16:9")
 
         button("फोटो चयन हटाएँ") {
             newsPhotoUris.clear()
@@ -3294,21 +3303,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val outputName = "AIStudio_News_${System.currentTimeMillis()}.mp4"
                 val outputFile = File(cacheDir, outputName)
                 val narrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.wav")
+                val aacNarrationFile = File(cacheDir, "news_narration_${System.currentTimeMillis()}.m4a")
                 val narratedOutput = File(cacheDir, "with_audio_$outputName")
 
                 var audioAttached = false
-                var audioNote = "ऑडियो mux नहीं हो सका, वीडियो बिना voiceover के सेव हुआ है।"
+                var audioNote = "Voiceover नहीं जुड़ पाया; वीडियो बिना narration के सेव हुआ।"
                 var durationMs = (newsPhotoUris.size.toLong() * newsPhotoSeconds * 1000L)
                     .coerceAtLeast(1000L)
 
                 try {
+                    waitForTtsEngine()
                     synthesizeHindiNarration(script, narrationFile)
-                    durationMs = getMediaDurationMs(narrationFile)
+                    encodePcmWavToAac(narrationFile, aacNarrationFile)
+                    durationMs = getMediaDurationMs(aacNarrationFile)
                     renderSilentMp4(outputFile, width, height, script, headline, durationMs)
-                    muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
+                    muxNarrationIntoVideo(outputFile, aacNarrationFile, narratedOutput)
                     audioAttached = true
-                    audioNote = "हिंदी voiceover फोन के उपलब्ध TTS इंजन से जोड़ा गया है।"
-                } catch (_: Exception) {
+                    audioNote = "हिंदी voiceover AAC audio के साथ सफलतापूर्वक जोड़ा गया।"
+                } catch (audioOrRenderError: Exception) {
+                    audioNote = "ऑडियो समस्या: ${audioOrRenderError.message ?: audioOrRenderError.javaClass.simpleName}. वीडियो बिना voiceover के सेव किया गया।"
                     if (!outputFile.exists() || outputFile.length() == 0L) {
                         renderSilentMp4(outputFile, width, height, script, headline, durationMs)
                     }
@@ -3323,13 +3336,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val saved = saveMp4ToDownloads(finalSource, outputName)
                 outputFile.delete()
                 narrationFile.delete()
+                aacNarrationFile.delete()
                 narratedOutput.delete()
 
                 runOnUiThread {
                     setup("News Video तैयार है!")
                     label("फाइल: $outputName")
                     label("Resolution: ${width} × ${height}")
-                    label("Photos: ${newsPhotoUris.size} | हर फोटो: $newsPhotoSeconds सेकंड")
+                    label("Style: $newsVisualStyle | Photos: ${newsPhotoUris.size} | हर फोटो: $newsPhotoSeconds सेकंड")
                     label("स्थान: $saved")
                     label(audioNote)
                     button("दूसरा वीडियो बनाएँ") { newsVideoMaker() }
@@ -3357,7 +3371,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 synthesisError = "TTS इंजन उपलब्ध नहीं है"
                 latch.countDown()
             } else {
-                engine.setLanguage(Locale("hi", "IN"))
+                val languageResult = engine.setLanguage(Locale("hi", "IN"))
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA || languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    synthesisError = "फोन में हिंदी TTS voice उपलब्ध नहीं है। Text-to-Speech सेटिंग में Hindi voice डाउनलोड करें।"
+                    latch.countDown()
+                    return@runOnUiThread
+                }
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
                     override fun onDone(id: String?) {
@@ -3388,6 +3407,157 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!latch.await(10, TimeUnit.MINUTES)) throw Exception("Voiceover बनाने में समय समाप्त हो गया")
         if (synthesisError != null || !target.exists() || target.length() == 0L) {
             throw Exception(synthesisError ?: "Voiceover ऑडियो फाइल नहीं बनी")
+        }
+    }
+
+    private fun waitForTtsEngine() {
+        val deadline = SystemClock.elapsedRealtime() + 30_000L
+        while (!ttsReady && SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(200L)
+        }
+        if (!ttsReady || tts == null) {
+            throw Exception("हिंदी Text-to-Speech इंजन तैयार नहीं हुआ। फोन की Text-to-Speech सेटिंग में Hindi voice डाउनलोड करें।")
+        }
+    }
+
+    /** Converts Android TTS PCM WAV output to AAC-LC in an MP4/M4A container. */
+    private fun encodePcmWavToAac(wavFile: File, aacFile: File) {
+        val raf = java.io.RandomAccessFile(wavFile, "r")
+        var codec: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var outputTrack = -1
+        try {
+            fun readFourCc(): String {
+                val b = ByteArray(4)
+                raf.readFully(b)
+                return String(b, Charsets.US_ASCII)
+            }
+            fun readU16(): Int {
+                val a = raf.readUnsignedByte()
+                val b = raf.readUnsignedByte()
+                return a or (b shl 8)
+            }
+            fun readU32(): Long {
+                val a = raf.readUnsignedByte().toLong()
+                val b = raf.readUnsignedByte().toLong()
+                val c = raf.readUnsignedByte().toLong()
+                val d = raf.readUnsignedByte().toLong()
+                return a or (b shl 8) or (c shl 16) or (d shl 24)
+            }
+
+            if (readFourCc() != "RIFF") throw Exception("TTS output WAV/RIFF format में नहीं है")
+            readU32()
+            if (readFourCc() != "WAVE") throw Exception("WAV header अमान्य है")
+            var audioFormat = 0
+            var channels = 0
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var dataOffset = -1L
+            var dataLength = 0L
+            while (raf.filePointer + 8 <= raf.length()) {
+                val chunk = readFourCc()
+                val chunkSize = readU32()
+                val chunkStart = raf.filePointer
+                when (chunk) {
+                    "fmt " -> {
+                        audioFormat = readU16()
+                        channels = readU16()
+                        sampleRate = readU32().toInt()
+                        readU32() // byte rate
+                        readU16() // block align
+                        bitsPerSample = readU16()
+                    }
+                    "data" -> {
+                        dataOffset = chunkStart
+                        dataLength = minOf(chunkSize, raf.length() - chunkStart)
+                    }
+                }
+                val next = chunkStart + chunkSize + (chunkSize and 1L)
+                if (next <= raf.filePointer || next > raf.length()) break
+                raf.seek(next)
+                if (dataOffset >= 0L && audioFormat != 0) break
+            }
+            if (audioFormat != 1 || bitsPerSample != 16 || channels !in 1..2 || sampleRate !in 8_000..48_000 || dataOffset < 0L || dataLength <= 0L) {
+                throw Exception("फोन TTS ने unsupported WAV बनाया (format=$audioFormat, bits=$bitsPerSample, channels=$channels, rate=$sampleRate)")
+            }
+
+            val bytesPerFrame = channels * 2
+            val format = MediaFormat.createAudioFormat("audio/mp4a-latm", sampleRate, channels).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, if (channels == 1) 64_000 else 96_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+            }
+            codec = MediaCodec.createEncoderByType("audio/mp4a-latm")
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            muxer = MediaMuxer(aacFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            var bytesQueued = 0L
+            var inputEos = false
+            var outputEos = false
+            val info = MediaCodec.BufferInfo()
+            val chunkBuffer = ByteArray(16_384)
+            while (!outputEos) {
+                if (!inputEos) {
+                    val inputIndex = codec.dequeueInputBuffer(10_000)
+                    if (inputIndex >= 0) {
+                        val inputBuffer = codec.getInputBuffer(inputIndex)
+                            ?: throw Exception("AAC encoder input buffer उपलब्ध नहीं")
+                        inputBuffer.clear()
+                        val remaining = dataLength - bytesQueued
+                        if (remaining > 0L) {
+                            val wanted = minOf(inputBuffer.remaining().toLong(), remaining).toInt()
+                            val aligned = wanted - (wanted % bytesPerFrame)
+                            if (aligned <= 0) {
+                                codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEos = true
+                            } else {
+                                val bytes = minOf(aligned, chunkBuffer.size)
+                                raf.seek(dataOffset + bytesQueued)
+                                raf.readFully(chunkBuffer, 0, bytes)
+                                inputBuffer.put(chunkBuffer, 0, bytes)
+                                val presentationTimeUs = (bytesQueued / bytesPerFrame) * 1_000_000L / sampleRate
+                                codec.queueInputBuffer(inputIndex, 0, bytes, presentationTimeUs, 0)
+                                bytesQueued += bytes
+                            }
+                        } else {
+                            val presentationTimeUs = (bytesQueued / bytesPerFrame) * 1_000_000L / sampleRate
+                            codec.queueInputBuffer(inputIndex, 0, 0, presentationTimeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEos = true
+                        }
+                    }
+                }
+
+                val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
+                when {
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        if (muxerStarted) throw Exception("AAC encoder ने output format दोबारा बदला")
+                        outputTrack = muxer.addTrack(codec.outputFormat)
+                        muxer.start()
+                        muxerStarted = true
+                    }
+                    outputIndex >= 0 -> {
+                        val encoded = codec.getOutputBuffer(outputIndex)
+                        if (info.size > 0 && encoded != null && muxerStarted && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            encoded.position(info.offset)
+                            encoded.limit(info.offset + info.size)
+                            muxer.writeSampleData(outputTrack, encoded, info)
+                        }
+                        outputEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        codec.releaseOutputBuffer(outputIndex, false)
+                    }
+                }
+            }
+            if (!muxerStarted || !aacFile.exists() || aacFile.length() == 0L) {
+                throw Exception("AAC voiceover फाइल तैयार नहीं हुई")
+            }
+        } finally {
+            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+            raf.close()
         }
     }
 
@@ -3479,10 +3649,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         targetDurationMs: Long
     ) {
         val mime = "video/avc"
-        val fps = 24
+        val fps = 30
         val bitRate = when {
-            width >= 1920 || height >= 1920 -> 8_000_000
-            else -> 5_000_000
+            width >= 1920 || height >= 1920 -> 10_000_000
+            else -> 7_000_000
         }
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -3720,8 +3890,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                 try {
                     for (localFrame in 0 until photoFrames) {
-                        val progress = localFrame.toFloat() / photoFrames.coerceAtLeast(1)
-                        val zoom = 1.0f + 0.06f * progress
+                        val progress = if (photoFrames <= 1) 1f else localFrame.toFloat() / (photoFrames - 1).toFloat()
+                        // Slow, restrained push-in with alternating horizontal camera drift.
+                        val zoom = 1.025f + 0.075f * progress
+                        val driftDirection = if (photoPosition % 2 == 0) 1f else -1f
+                        val panX = driftDirection * (progress - 0.5f) * width * 0.035f
+                        val panY = kotlin.math.sin(progress * Math.PI).toFloat() * height * 0.012f
                         val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             inputSurface.lockHardwareCanvas()
                         } else {
@@ -3733,26 +3907,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) * zoom
                             val drawW = bitmap.width * scale
                             val drawH = bitmap.height * scale
-                            val left = (width - drawW) / 2f
-                            val top = (height - drawH) / 2f
+                            val left = (width - drawW) / 2f + panX
+                            val top = (height - drawH) / 2f + panY
                             canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
+                            // Brief fade-in at each scene boundary avoids harsh visual cuts.
+                            val fadeFrames = minOf(10, photoFrames)
+                            if (localFrame < fadeFrames) {
+                                val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = Color.BLACK
+                                    alpha = (150f * (1f - localFrame.toFloat() / fadeFrames.coerceAtLeast(1))).toInt().coerceIn(0, 150)
+                                }
+                                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fadePaint)
+                            }
 
                             val tickerGap = (pad * 0.45f).coerceAtLeast(10f)
                             val activeTickerTop = if (!isLandscape) pad else tickerTop.toFloat()
                             val activeTickerBottom = activeTickerTop + tickerHeight.toFloat()
 
-                            val logoY = if (!isLandscape) {
+                            val logoY = if (newsVisualStyle == "Cinematic Documentary") {
+                                pad
+                            } else if (!isLandscape) {
                                 activeTickerBottom + tickerGap
                             } else {
                                 pad
                             }
-                            if (logoBitmap != null) {
+                            if (newsVisualStyle == "TV News" && logoBitmap != null) {
                                 canvas.drawBitmap(logoBitmap, pad, logoY, paint)
                             }
 
                             val bottomHeadlineH = (height * 0.072f).toInt().coerceAtLeast(54)
                             val bottomHeadlineTop = activeTickerTop - bottomHeadlineH
-                            if (isLandscape) {
+                            if (isLandscape && newsVisualStyle == "TV News") {
                                 canvas.drawRect(
                                     0f, bottomHeadlineTop, width.toFloat(), activeTickerTop, headlineBg
                                 )
@@ -3762,14 +3947,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     bottomHeadlineTop + bottomHeadlineH * 0.66f,
                                     headlinePaint
                                 )
+                            } else if (newsVisualStyle == "Cinematic Documentary") {
+                                val documentaryTitlePaint = Paint(headlinePaint).apply {
+                                    textSize = (minOf(width, height) * 0.034f).coerceAtLeast(24f)
+                                    color = Color.WHITE
+                                    setShadowLayer(8f, 2f, 3f, Color.BLACK)
+                                }
+                                canvas.drawText(headlineText, pad, pad + documentaryTitlePaint.textSize, documentaryTitlePaint)
                             }
 
-                            val minCaptionTop = if (!isLandscape) {
+                            val minCaptionTop = if (newsVisualStyle == "Cinematic Documentary") {
+                                pad * 2.2f
+                            } else if (!isLandscape) {
                                 logoY + logoSize + pad * 0.6f
                             } else {
                                 logoY + logoSize + pad * 0.5f
                             }
-                            val maxCaptionBottom = if (!isLandscape) {
+                            val maxCaptionBottom = if (!isLandscape || newsVisualStyle == "Cinematic Documentary") {
                                 height - pad * 1.2f
                             } else {
                                 bottomHeadlineTop - pad * 0.6f
@@ -3792,6 +3986,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             captionLayout.draw(canvas)
                             canvas.restore()
 
+                            if (newsVisualStyle == "TV News") {
                             val badgeW = (tickerPaint.measureText("BREAKING NEWS") + 36f).coerceAtLeast(180f)
                             val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 20, 28) }
                             val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3821,6 +4016,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                             canvas.drawRect(0f, activeTickerTop, badgeW, activeTickerBottom, badgePaint)
                             canvas.drawText("BREAKING NEWS", 18f, tickerTextY, badgeTextPaint)
+                            }
                         } finally {
                             inputSurface.unlockCanvasAndPost(canvas)
                         }
