@@ -4026,8 +4026,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             )
             val expectedGroups = topicGroups.filter { group -> group.any { p.contains(it) } }
             if (expectedGroups.isEmpty()) return 1
-            expectedGroups.sumOf { group ->
-                if (labels.any { label -> group.any { term -> label.contains(term) || term.contains(label) } }) 1 else 0
+            expectedGroups.fold(0) { total, group ->
+                total + if (labels.any { label -> group.any { term -> label.contains(term) || term.contains(label) } }) 1 else 0
             }
         } catch (_: Exception) {
             1
