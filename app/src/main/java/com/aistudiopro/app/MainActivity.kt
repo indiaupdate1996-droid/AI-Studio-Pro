@@ -3884,6 +3884,37 @@ canvas.drawText("BREAKING NEWS", 18f, height - tickerHeight * 0.28f, badgeTextPa
         return Uri.fromFile(cardFile)
     }
 
+    private fun buildEnglishScenePrompt(sceneNarration: String, headline: String): String {
+        val combined = "$headline $sceneNarration".lowercase(Locale.ROOT)
+        val mapped = mutableListOf<String>()
+
+        if (combined.contains("रेलवे") || combined.contains("ट्रेन") || combined.contains("रेल") || combined.contains("train") || combined.contains("railway")) {
+            mapped += "Indian railway coach, station platform, security patrol"
+        }
+        if (combined.contains("पत्थर") || combined.contains("चोरी") || combined.contains("जुर्माना") || combined.contains("सुरक्षा")) {
+            mapped += "broken train window glass, law enforcement investigation"
+        }
+        if (combined.contains("संसद") || combined.contains("विधेयक") || combined.contains("कानून") || combined.contains("सरकार") || combined.contains("parliament")) {
+            mapped += "New Delhi parliament building, official press briefing"
+        }
+        if (combined.contains("अस्पताल") || combined.contains("डॉक्टर") || combined.contains("hospital")) {
+            mapped += "modern hospital corridor, medical staff"
+        }
+        if (combined.contains("किसान") || combined.contains("खेती") || combined.contains("फसल")) {
+            mapped += "Indian farmland, crops, rural daylight"
+        }
+        if (combined.contains("बारिश") || combined.contains("बाढ़") || combined.contains("flood")) {
+            mapped += "heavy monsoon rain, waterlogged city street"
+        }
+
+        val baseTopic = if (mapped.isNotEmpty()) {
+            mapped.distinct().joinToString(", ")
+        } else {
+            "Indian breaking news scene, broadcast journalism context"
+        }
+        return "$baseTopic, photorealistic editorial photography, natural daylight, sharp focus, no text, no watermark, no logos"
+    }
+
     private fun tryGenerateFreeAiImage(
         sceneIndex: Int,
         sceneNarration: String,
@@ -3891,31 +3922,57 @@ canvas.drawText("BREAKING NEWS", 18f, height - tickerHeight * 0.28f, badgeTextPa
         width: Int,
         height: Int
     ): File? {
-        return try {
-            val rawPrompt = "$headline, ${sceneNarration.take(120)}, realistic Indian news photography, cinematic daylight, no text, no watermark"
-            val encodedPrompt = java.net.URLEncoder.encode(rawPrompt, "UTF-8")
-            val reqW = width.coerceIn(512, 1280)
-            val reqH = height.coerceIn(512, 1280)
-            val urlStr = "https://image.pollinations.ai/prompt/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 101}"
+        val prompt = buildEnglishScenePrompt(sceneNarration, headline)
+        val encodedPrompt = java.net.URLEncoder.encode(prompt, "UTF-8")
+        val reqW = width.coerceIn(512, 1024)
+        val reqH = height.coerceIn(512, 1024)
+        val promptHash = prompt.hashCode()
+        val outFile = File(cacheDir, "ai_scene_${sceneIndex}_$promptHash.jpg")
 
-            val outFile = File(cacheDir, "ai_scene_${sceneIndex}.jpg")
-            val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 15_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
-            conn.inputStream.use { input ->
-                outFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-            conn.disconnect()
-            if (outFile.length() > 5_000L) outFile else null
-        } catch (_: Exception) {
-            null
+        if (outFile.exists() && outFile.length() > 5_000L) {
+            lastAiStatus = "Scene ${sceneIndex + 1}: AI cache hit"
+            return outFile
         }
+
+        val endpoints = listOf(
+            "https://image.pollinations.ai/prompt/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 101}",
+            "https://pollinations.ai/p/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 202}"
+        )
+
+        for (urlStr in endpoints) {
+            try {
+                val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 18_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    lastAiStatus = "Scene ${sceneIndex + 1}: HTTP $code"
+                    continue
+                }
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                conn.disconnect()
+
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(outFile.absolutePath, opts)
+                if (outFile.length() > 5_000L && opts.outWidth > 0 && opts.outHeight > 0) {
+                    lastAiStatus = "Scene ${sceneIndex + 1}: AI generated (${opts.outWidth}x${opts.outHeight})"
+                    return outFile
+                } else {
+                    outFile.delete()
+                }
+            } catch (e: Exception) {
+                outFile.delete()
+                lastAiStatus = "Scene ${sceneIndex + 1}: ${e.javaClass.simpleName}"
+            }
+        }
+        return null
     }
 
     private fun createLocalNewsCardFile(
