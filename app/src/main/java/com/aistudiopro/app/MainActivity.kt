@@ -3884,35 +3884,102 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return Uri.fromFile(cardFile)
     }
 
+    /**
+     * Converts Hindi news narration into a detailed English image-generation prompt.
+     * Uses a public text-generation endpoint when available; no API key is embedded.
+     * If the free endpoint is unavailable/rate-limited, falls back to conservative
+     * local keyword mapping so image generation can still continue.
+     */
     private fun buildEnglishScenePrompt(sceneNarration: String, headline: String): String {
+        val sourceText = (headline + "\n" + sceneNarration).trim().take(1800)
+        val translated = tryTranslateNewsToEnglishPrompt(sourceText)
+        if (!translated.isNullOrBlank()) {
+            return translated
+        }
+        return buildFallbackEnglishScenePrompt(sceneNarration, headline)
+    }
+
+    private fun tryTranslateNewsToEnglishPrompt(hindiNews: String): String? {
+        if (hindiNews.isBlank()) return null
+        val promptCache = File(cacheDir, "english_image_prompt_${hindiNews.hashCode()}.txt")
+        if (promptCache.exists()) {
+            val cached = runCatching { promptCache.readText(Charsets.UTF_8).trim() }.getOrNull()
+            if (!cached.isNullOrBlank() && cached.length >= 70) return cached
+        }
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            val instruction = """
+                Convert the following Hindi news scene description into ONE detailed English
+                text-to-image prompt. Understand the actual event and depict only what the
+                source says. Preserve people, place, action, objects and time context.
+                For Indian news, use authentic Indian people, clothing, architecture, vehicles
+                and surroundings when relevant. Describe a realistic documentary news photograph,
+                camera framing, natural lighting and composition. Do not invent casualties,
+                violence, identities, official logos, readable signs or facts not in the source.
+                Do not include captions, headlines, text, watermark or logos in the image.
+                Return only the English image prompt, no explanation and no quotation marks.
+
+                Hindi news:
+                $hindiNews
+            """.trimIndent()
+            val encoded = java.net.URLEncoder.encode(instruction, "UTF-8")
+            val url = java.net.URL("https://text.pollinations.ai/$encoded")
+            connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 18_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "text/plain")
+                setRequestProperty("User-Agent", "AIStudioPro/1.0")
+            }
+            if (connection.responseCode !in 200..299) return null
+            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                .trim().trim('"').take(2200)
+            val latinLetters = response.count { it in 'A'..'Z' || it in 'a'..'z' }
+            val devanagariLetters = response.count { it in '\u0900'..'\u097F' }
+            if (response.length < 70 || latinLetters < 45 || devanagariLetters > latinLetters / 2) return null
+            val cleanPrompt = response
+                .replace(Regex("(?i)^English prompt:\\s*"), "")
+                .replace(Regex("^```(?:text)?\\s*|\\s*```$"), "")
+                .trim()
+                .takeIf { it.length >= 70 } ?: return null
+            runCatching { promptCache.writeText(cleanPrompt, Charsets.UTF_8) }
+            return cleanPrompt
+        } catch (_: Exception) {
+            return null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun buildFallbackEnglishScenePrompt(sceneNarration: String, headline: String): String {
         val combined = "$headline $sceneNarration".lowercase(Locale.ROOT)
         val mapped = mutableListOf<String>()
 
         if (combined.contains("रेलवे") || combined.contains("ट्रेन") || combined.contains("रेल") || combined.contains("train") || combined.contains("railway")) {
-            mapped += "Indian railway coach, station platform, security patrol"
+            mapped += "authentic Indian railway coach, station platform and railway staff"
         }
         if (combined.contains("पत्थर") || combined.contains("चोरी") || combined.contains("जुर्माना") || combined.contains("सुरक्षा")) {
-            mapped += "broken train window glass, law enforcement investigation"
+            mapped += "railway security investigation, relevant evidence and realistic public setting"
         }
         if (combined.contains("संसद") || combined.contains("विधेयक") || combined.contains("कानून") || combined.contains("सरकार") || combined.contains("parliament")) {
-            mapped += "New Delhi parliament building, official press briefing"
+            mapped += "Indian Parliament in New Delhi or an official government press briefing, as relevant"
         }
         if (combined.contains("अस्पताल") || combined.contains("डॉक्टर") || combined.contains("hospital")) {
-            mapped += "modern hospital corridor, medical staff"
+            mapped += "Indian hospital environment and medical staff"
         }
         if (combined.contains("किसान") || combined.contains("खेती") || combined.contains("फसल")) {
-            mapped += "Indian farmland, crops, rural daylight"
+            mapped += "Indian farmland, crops and rural environment"
         }
         if (combined.contains("बारिश") || combined.contains("बाढ़") || combined.contains("flood")) {
-            mapped += "heavy monsoon rain, waterlogged city street"
+            mapped += "Indian monsoon weather and realistic waterlogged surroundings"
         }
-
         val baseTopic = if (mapped.isNotEmpty()) {
             mapped.distinct().joinToString(", ")
         } else {
-            "Indian breaking news scene, broadcast journalism context"
+            "authentic Indian news documentary scene based on the supplied story"
         }
-        return "$baseTopic, photorealistic editorial photography, natural daylight, sharp focus, no text, no watermark, no logos"
+        return "$baseTopic, photorealistic editorial photojournalism, realistic people and objects, natural lighting, sharp focus, accurate proportions, no text, no watermark, no logos"
     }
 
     /**
