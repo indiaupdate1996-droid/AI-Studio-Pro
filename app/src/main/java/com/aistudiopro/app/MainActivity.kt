@@ -66,6 +66,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentScreen: String = "AI Studio Pro"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val usedAiSceneImageHashes = mutableSetOf<String>()
     private val splashHandler = Handler(Looper.getMainLooper())
     private val splashRunnable = Runnable {
         if (!isFinishing && currentScreen == "Splash") {
@@ -3648,6 +3649,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
             val plannedScenes = NewsScriptPlanner.createScenes(script)
+            usedAiSceneImageHashes.clear()
             val photoCount = maxOf(newsPhotoUris.size, plannedScenes.size, 1)
             val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
             val headlineText = headline.take(65)
@@ -3988,6 +3990,78 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
      * No API secret is embedded in the app. Users can later add their own key
      * through a secure settings flow if desired.
      */
+    /**
+     * Lightweight on-device relevance check. ML Kit labels the generated candidate;
+     * the labels are compared with the English scene prompt's core subject terms.
+     * If the on-device model cannot run, keep the candidate rather than blocking export.
+     */
+    private fun scoreSceneImageRelevance(imageFile: File, prompt: String): Int {
+        return try {
+            val bitmap = BitmapFactory.decodeFile(imageFile.absolutePath) ?: return 0
+            val labels = try {
+                val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                try {
+                    Tasks.await(labeler.process(InputImage.fromBitmap(bitmap, 0)))
+                        .filter { it.confidence >= 0.30f }
+                        .map { it.text.lowercase(Locale.ROOT) }
+                } finally {
+                    labeler.close()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            if (labels.isEmpty()) return 0
+            val p = prompt.lowercase(Locale.ROOT)
+            val topicGroups = listOf(
+                listOf("train", "railway", "railroad", "locomotive", "station", "platform"),
+                listOf("hospital", "doctor", "medical", "ambulance", "patient"),
+                listOf("farmer", "agriculture", "farm", "crop", "tractor"),
+                listOf("flood", "rain", "storm", "water", "monsoon"),
+                listOf("police", "officer", "security", "investigation"),
+                listOf("parliament", "government", "politician", "politics", "assembly"),
+                listOf("fire", "smoke", "flame", "firefighter"),
+                listOf("road", "vehicle", "car", "bus", "traffic", "accident"),
+                listOf("school", "student", "classroom", "teacher"),
+                listOf("market", "shop", "business", "customer")
+            )
+            val expectedGroups = topicGroups.filter { group -> group.any { p.contains(it) } }
+            if (expectedGroups.isEmpty()) return 1
+            expectedGroups.sumOf { group ->
+                if (labels.any { label -> group.any { term -> label.contains(term) || term.contains(label) } }) 1 else 0
+            }
+        } catch (_: Exception) {
+            1
+        }
+    }
+
+    private fun aiImageSha256(file: File): String? {
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isUniqueSceneImage(file: File): Boolean {
+        val hash = aiImageSha256(file) ?: return true
+        return synchronized(usedAiSceneImageHashes) {
+            if (usedAiSceneImageHashes.contains(hash)) false
+            else {
+                usedAiSceneImageHashes.add(hash)
+                true
+            }
+        }
+    }
+
     private fun tryGenerateAiHordeImage(
         prompt: String,
         sceneIndex: Int,
@@ -4110,9 +4184,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(candidateFile.absolutePath, bounds)
                         if (candidateFile.length() > 5_000L && bounds.outWidth >= 512 && bounds.outHeight >= 512) {
-                            val pixelScore = bounds.outWidth.toLong() * bounds.outHeight.toLong()
-                            val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
-                            candidates += candidateFile to (pixelScore + detailScore)
+                            val relevanceScore = scoreSceneImageRelevance(candidateFile, prompt)
+                            if (relevanceScore > 0) {
+                                val pixelScore = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+                                val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
+                                candidates += candidateFile to (relevanceScore * 1_000_000_000L + pixelScore + detailScore)
+                            } else {
+                                candidateFile.delete()
+                            }
                         } else {
                             candidateFile.delete()
                         }
@@ -4131,7 +4210,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     candidates.filter { it.first.exists() }.forEach { it.first.delete() }
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(outputFile.absolutePath, bounds)
-                    lastAiStatus = "Scene ${sceneIndex + 1}: selected best of ${candidates.size} AI Horde candidates (${bounds.outWidth}x${bounds.outHeight})"
+                    if (!isUniqueSceneImage(outputFile)) {
+                        outputFile.delete()
+                        lastAiStatus = "Scene ${sceneIndex + 1}: duplicate AI Horde image rejected"
+                        return null
+                    }
+                    lastAiStatus = "Scene ${sceneIndex + 1}: selected relevant candidate from ${candidates.size} AI Horde images (${bounds.outWidth}x${bounds.outHeight})"
                     return outputFile
                 }
                 candidates.forEach { it.first.delete() }
@@ -4162,8 +4246,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val outFile = File(cacheDir, "ai_scene_${sceneIndex}_$promptHash.jpg")
 
         if (outFile.exists() && outFile.length() > 5_000L) {
-            lastAiStatus = "Scene ${sceneIndex + 1}: AI cache hit"
-            return outFile
+            if (isUniqueSceneImage(outFile)) {
+                lastAiStatus = "Scene ${sceneIndex + 1}: AI cache hit"
+                return outFile
+            }
+            outFile.delete()
         }
 
         // Provider 1: AI Horde — volunteer-powered and free, but queue time varies.
@@ -4213,9 +4300,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(candidateFile.absolutePath, opts)
                 if (candidateFile.length() > 5_000L && opts.outWidth >= 512 && opts.outHeight >= 512) {
-                    val pixelScore = opts.outWidth.toLong() * opts.outHeight.toLong()
-                    val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
-                    candidates += candidateFile to (pixelScore + detailScore)
+                    val relevanceScore = scoreSceneImageRelevance(candidateFile, prompt)
+                    if (relevanceScore > 0) {
+                        val pixelScore = opts.outWidth.toLong() * opts.outHeight.toLong()
+                        val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
+                        candidates += candidateFile to (relevanceScore * 1_000_000_000L + pixelScore + detailScore)
+                    } else {
+                        candidateFile.delete()
+                    }
                 } else {
                     candidateFile.delete()
                 }
@@ -4235,7 +4327,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             candidates.filter { it.first.exists() }.forEach { it.first.delete() }
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(outFile.absolutePath, opts)
-            lastAiStatus = "Scene ${sceneIndex + 1}: selected best of ${candidates.size} Pollinations candidates (${opts.outWidth}x${opts.outHeight})"
+            if (!isUniqueSceneImage(outFile)) {
+                outFile.delete()
+                lastAiStatus = "Scene ${sceneIndex + 1}: duplicate Pollinations image rejected"
+                return null
+            }
+            lastAiStatus = "Scene ${sceneIndex + 1}: selected relevant candidate from ${candidates.size} Pollinations images (${opts.outWidth}x${opts.outHeight})"
             return outFile
         }
         candidates.forEach { it.first.delete() }
