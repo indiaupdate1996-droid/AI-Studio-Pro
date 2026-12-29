@@ -3951,7 +3951,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     put("steps", 20)
                     put("cfg_scale", 7.0)
                     put("sampler_name", "k_euler")
-                    put("n", 1)
+                    put("n", 3)
                 })
                 put("nsfw", false)
                 put("censor_nsfw", true)
@@ -4016,25 +4016,58 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     lastAiStatus = "Scene ${sceneIndex + 1}: AI Horde returned no image"
                     return null
                 }
-                val imageUrl = generations.optJSONObject(0)?.optString("img")?.takeIf { it.startsWith("https://") }
-                    ?: return null
-                val imageConn = (java.net.URL(imageUrl).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    instanceFollowRedirects = true
+
+                // Request up to three candidates for this scene and keep the strongest
+                // technically valid result (usable dimensions first, then file detail).
+                val candidates = mutableListOf<Pair<File, Long>>()
+                for (candidateIndex in 0 until minOf(3, generations.length())) {
+                    val imageUrl = generations.optJSONObject(candidateIndex)
+                        ?.optString("img")?.takeIf { it.startsWith("https://") } ?: continue
+                    val candidateFile = File(
+                        outputFile.parentFile,
+                        "${outputFile.nameWithoutExtension}_candidate_${candidateIndex}.jpg"
+                    )
+                    try {
+                        val imageConn = (java.net.URL(imageUrl).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            instanceFollowRedirects = true
+                        }
+                        if (imageConn.responseCode in 200..299) {
+                            imageConn.inputStream.use { input ->
+                                candidateFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        imageConn.disconnect()
+
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(candidateFile.absolutePath, bounds)
+                        if (candidateFile.length() > 5_000L && bounds.outWidth >= 512 && bounds.outHeight >= 512) {
+                            val pixelScore = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+                            val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
+                            candidates += candidateFile to (pixelScore + detailScore)
+                        } else {
+                            candidateFile.delete()
+                        }
+                    } catch (_: Exception) {
+                        candidateFile.delete()
+                    }
                 }
-                if (imageConn.responseCode !in 200..299) {
-                    imageConn.disconnect()
-                    return null
-                }
-                imageConn.inputStream.use { input -> outputFile.outputStream().use { output -> input.copyTo(output) } }
-                imageConn.disconnect()
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(outputFile.absolutePath, bounds)
-                if (outputFile.length() > 5_000L && bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    lastAiStatus = "Scene ${sceneIndex + 1}: AI Horde image (${bounds.outWidth}x${bounds.outHeight})"
+
+                val bestCandidate = candidates.maxByOrNull { it.second }?.first
+                if (bestCandidate != null) {
+                    outputFile.delete()
+                    if (!bestCandidate.renameTo(outputFile)) {
+                        bestCandidate.copyTo(outputFile, overwrite = true)
+                        bestCandidate.delete()
+                    }
+                    candidates.filter { it.first.exists() }.forEach { it.first.delete() }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(outputFile.absolutePath, bounds)
+                    lastAiStatus = "Scene ${sceneIndex + 1}: selected best of ${candidates.size} AI Horde candidates (${bounds.outWidth}x${bounds.outHeight})"
                     return outputFile
                 }
+                candidates.forEach { it.first.delete() }
                 outputFile.delete()
                 return null
             }
@@ -4080,42 +4113,66 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         // Keep this as a fallback only; never assume it is unlimited or guaranteed.
         val endpoints = listOf(
             "https://image.pollinations.ai/prompt/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 101}",
-            "https://pollinations.ai/p/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 202}"
+            "https://image.pollinations.ai/prompt/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 202}",
+            "https://pollinations.ai/p/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 303}"
         )
+        val candidates = mutableListOf<Pair<File, Long>>()
 
-        for (urlStr in endpoints) {
+        for ((candidateIndex, urlStr) in endpoints.withIndex()) {
+            val candidateFile = File(
+                cacheDir,
+                "ai_scene_${sceneIndex}_${promptHash}_candidate_${candidateIndex}.jpg"
+            )
             try {
                 val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
-                    readTimeout = 18_000
+                    readTimeout = 25_000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     conn.disconnect()
-                    lastAiStatus = "Scene ${sceneIndex + 1}: HTTP $code"
+                    candidateFile.delete()
+                    lastAiStatus = "Scene ${sceneIndex + 1}: Pollinations HTTP $code"
                     continue
                 }
                 conn.inputStream.use { input ->
-                    outFile.outputStream().use { output -> input.copyTo(output) }
+                    candidateFile.outputStream().use { output -> input.copyTo(output) }
                 }
                 conn.disconnect()
 
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(outFile.absolutePath, opts)
-                if (outFile.length() > 5_000L && opts.outWidth > 0 && opts.outHeight > 0) {
-                    lastAiStatus = "Scene ${sceneIndex + 1}: AI generated (${opts.outWidth}x${opts.outHeight})"
-                    return outFile
+                BitmapFactory.decodeFile(candidateFile.absolutePath, opts)
+                if (candidateFile.length() > 5_000L && opts.outWidth >= 512 && opts.outHeight >= 512) {
+                    val pixelScore = opts.outWidth.toLong() * opts.outHeight.toLong()
+                    val detailScore = candidateFile.length().coerceAtMost(20_000_000L)
+                    candidates += candidateFile to (pixelScore + detailScore)
                 } else {
-                    outFile.delete()
+                    candidateFile.delete()
                 }
             } catch (e: Exception) {
-                outFile.delete()
+                candidateFile.delete()
                 lastAiStatus = "Scene ${sceneIndex + 1}: ${e.javaClass.simpleName}"
             }
         }
+
+        val bestCandidate = candidates.maxByOrNull { it.second }?.first
+        if (bestCandidate != null) {
+            outFile.delete()
+            if (!bestCandidate.renameTo(outFile)) {
+                bestCandidate.copyTo(outFile, overwrite = true)
+                bestCandidate.delete()
+            }
+            candidates.filter { it.first.exists() }.forEach { it.first.delete() }
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(outFile.absolutePath, opts)
+            lastAiStatus = "Scene ${sceneIndex + 1}: selected best of ${candidates.size} Pollinations candidates (${opts.outWidth}x${opts.outHeight})"
+            return outFile
+        }
+        candidates.forEach { it.first.delete() }
+
         return null
     }
 
