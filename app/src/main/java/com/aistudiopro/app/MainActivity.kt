@@ -3676,28 +3676,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     ?: script.replace('\n', ' ').trim()
 
                 val rawGalleryUri = newsPhotoUris.getOrNull(photoPosition)
+                val galleryName = rawGalleryUri?.let { queryDisplayName(it).orEmpty().lowercase(Locale.ROOT) }.orEmpty()
+                val isSuspiciousGallery = galleryName.contains("screenshot") ||
+                    galleryName.contains("status") ||
+                    galleryName.contains("hanuman") ||
+                    galleryName.contains("bhajan") ||
+                    galleryName.contains("quote") ||
+                    galleryName.contains("sticker")
+
+                val safeGalleryUri = if (isSuspiciousGallery) null else rawGalleryUri
+                val computedScore = if (safeGalleryUri != null) {
+                    val sceneTokens = mediaKeywords(sceneCaption)
+                    val nameTokens = mediaKeywords(galleryName)
+                    val overlap = sceneTokens.intersect(nameTokens).size
+                    if (overlap > 0) 2 else 1 // 1 = AI fallback try karega, AI fail hone par local card
+                } else 0
+
                 val resolvedUri = getSceneImageUri(
                     sceneIndex = photoPosition,
                     sceneNarration = sceneCaption,
-                    headline = headline,
+                    headline = headlineText,
                     width = width,
                     height = height,
-                    galleryUri = rawGalleryUri,
-                    galleryMatchScore = if (rawGalleryUri != null) 2 else 0,
+                    galleryUri = safeGalleryUri,
+                    galleryMatchScore = computedScore,
                     minMatchScore = 2
                 )
                 var bitmap = decodeBitmapFromUri(resolvedUri)
                 if (bitmap == null) {
-                    val fallbackCard = createLocalNewsCardFile(photoPosition, sceneCaption, headline, width, height)
+                    val fallbackCard = createLocalNewsCardFile(photoPosition, sceneCaption, headlineText, width, height)
                     bitmap = decodeBitmapFromUri(Uri.fromFile(fallbackCard)) ?: continue
                 }
 
                 val photoFrames = photoFrameCounts[photoPosition]
                 val captionBoxLeft = width * 0.035f
                 val captionBoxRight = width * 0.965f
-                val captionInnerWidth = (captionBoxRight - captionBoxLeft - pad * 1.2f).toInt()
+                val captionInnerWidth = (captionBoxRight - captionBoxLeft - pad * 1.4f).toInt()
                 val captionLayout = buildStaticLayout(sceneCaption, captionInnerWidth)
-                val captionBoxHeight = (pad * 1.6f + captionLayout.height).coerceAtLeast(110f)
+                val captionBoxHeight = (pad * 2.2f + captionLayout.height).coerceAtLeast(130f)
 
                 try {
                     for (localFrame in 0 until photoFrames) {
