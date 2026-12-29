@@ -3737,29 +3737,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val top = (height - drawH) / 2f
                             canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
 
+                            val tickerGap = (pad * 0.45f).coerceAtLeast(10f)
+                            val activeTickerTop = if (!isLandscape) pad else tickerTop.toFloat()
+                            val activeTickerBottom = activeTickerTop + tickerHeight.toFloat()
+
+                            // Logo: 9:16 mein ticker ke just neeche, 16:9 mein top-left
+                            val logoY = if (!isLandscape) {
+                                activeTickerBottom + tickerGap
+                            } else {
+                                pad
+                            }
                             if (logoBitmap != null) {
-                                canvas.drawBitmap(logoBitmap, pad, pad, paint)
+                                canvas.drawBitmap(logoBitmap, pad, logoY, paint)
                             }
 
+                            // 16:9 mein bottom headline bar (9:16 mein top bar/dark patti hata di)
                             val bottomHeadlineH = (height * 0.072f).toInt().coerceAtLeast(54)
-                            val bottomHeadlineTop = tickerTop - bottomHeadlineH
-                            if (!isLandscape) {
-                                val topBarTop = pad
-                                val topBarBottom = pad + logoSize * 0.78f
-                                val topBarLeft = pad + logoSize + pad * 0.5f
-                                canvas.drawRoundRect(
-                                    RectF(topBarLeft, topBarTop, width - pad, topBarBottom),
-                                    14f, 14f, headlineBg
-                                )
-                                canvas.drawText(
-                                    headlineText,
-                                    topBarLeft + 18f,
-                                    topBarTop + (topBarBottom - topBarTop) * 0.66f,
-                                    headlinePaint
-                                )
-                            } else {
+                            val bottomHeadlineTop = activeTickerTop - bottomHeadlineH
+                            if (isLandscape) {
                                 canvas.drawRect(
-                                    0f, bottomHeadlineTop.toFloat(), width.toFloat(), tickerTop.toFloat(), headlineBg
+                                    0f, bottomHeadlineTop, width.toFloat(), activeTickerTop, headlineBg
                                 )
                                 canvas.drawText(
                                     headlineText,
@@ -3769,13 +3766,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 )
                             }
 
+                            // Caption box: dono ratios mein overlap se bachne ke liye clamp
+                            val minCaptionTop = if (!isLandscape) {
+                                logoY + logoSize + pad * 0.6f
+                            } else {
+                                logoY + logoSize + pad * 0.5f
+                            }
                             val maxCaptionBottom = if (!isLandscape) {
-                                tickerTop - pad * 0.8f
+                                height - pad * 1.2f
                             } else {
                                 bottomHeadlineTop - pad * 0.6f
                             }
-                            val captionBottom = maxCaptionBottom.coerceAtLeast(pad + logoSize + captionBoxHeight + 16f)
-                            val captionTop = (captionBottom - captionBoxHeight).coerceAtLeast(pad + logoSize + 18f)
+                            val captionBottom = maxCaptionBottom.coerceAtLeast(minCaptionTop + captionBoxHeight)
+                            val captionTop = (captionBottom - captionBoxHeight).coerceAtLeast(minCaptionTop)
 
                             canvas.drawRoundRect(
                                 RectF(captionBoxLeft, captionTop, captionBoxRight, captionBottom),
@@ -3792,37 +3795,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             captionLayout.draw(canvas)
                             canvas.restore()
 
+                            // BREAKING NEWS Ticker (9:16 -> top, 16:9 -> bottom)
                             val badgeW = (tickerPaint.measureText("BREAKING NEWS") + 36f).coerceAtLeast(180f)
-val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 20, 28) }
-val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.WHITE
-    textSize = tickerPaint.textSize
-    typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-}
-val scrollText = "  ${headline.trim().ifBlank { "India Update" }}  •  ${script.replace('\n', ' ').trim().take(160)}  •  "
+                            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 20, 28) }
+                            val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.WHITE
+                                textSize = tickerPaint.textSize
+                                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                            }
+                            val scrollText = "  ${headline.trim().ifBlank { "India Update" }}  •  ${script.replace('\n', ' ').trim().take(160)}  •  "
+                            val tickerTextY = activeTickerBottom - tickerHeight * 0.28f
 
-// 1) Poori bottom bar ka yellow background
-canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
+                            canvas.drawRect(0f, activeTickerTop, width.toFloat(), activeTickerBottom, tickerBg)
 
-// 2) Scrolling line (sirf badgeW ke aage clip hogi, taaki red badge ke upar na aaye)
-val scrollAreaLeft = badgeW
-val scrollWidth = tickerPaint.measureText(scrollText)
-val elapsedSeconds = frameIndex.toFloat() / fps
-val scrollX = width - ((elapsedSeconds * width * 0.22f) % (scrollWidth + (width - scrollAreaLeft)))
-canvas.save()
-canvas.clipRect(scrollAreaLeft, tickerTop.toFloat(), width.toFloat(), height.toFloat())
-canvas.drawText(scrollText, scrollX, height - tickerHeight * 0.28f, tickerPaint)
-canvas.drawText(
-    scrollText,
-    scrollX + scrollWidth + width * 0.35f,
-    height - tickerHeight * 0.28f,
-    tickerPaint
-)
-canvas.restore()
+                            val scrollAreaLeft = badgeW
+                            val scrollWidth = tickerPaint.measureText(scrollText)
+                            val elapsedSeconds = frameIndex.toFloat() / fps
+                            val scrollX = width - ((elapsedSeconds * width * 0.22f) % (scrollWidth + (width - scrollAreaLeft)))
+                            canvas.save()
+                            canvas.clipRect(scrollAreaLeft, activeTickerTop, width.toFloat(), activeTickerBottom)
+                            canvas.drawText(scrollText, scrollX, tickerTextY, tickerPaint)
+                            canvas.drawText(
+                                scrollText,
+                                scrollX + scrollWidth + width * 0.35f,
+                                tickerTextY,
+                                tickerPaint
+                            )
+                            canvas.restore()
 
-// 3) Fixed left red BREAKING NEWS badge (ruka hua)
-canvas.drawRect(0f, tickerTop.toFloat(), badgeW, height.toFloat(), badgePaint)
-canvas.drawText("BREAKING NEWS", 18f, height - tickerHeight * 0.28f, badgeTextPaint)
+                            canvas.drawRect(0f, activeTickerTop, badgeW, activeTickerBottom, badgePaint)
+                            canvas.drawText("BREAKING NEWS", 18f, tickerTextY, badgeTextPaint)
                         } finally {
                             inputSurface.unlockCanvasAndPost(canvas)
                         }
@@ -3832,7 +3834,6 @@ canvas.drawText("BREAKING NEWS", 18f, height - tickerHeight * 0.28f, badgeTextPa
                 } finally {
                     bitmap.recycle()
                 }
-            }
 
             drainSurfaceEncoder(endOfStream = true)
             if (!muxerStarted) throw Exception("MP4 encoder ने कोई video track नहीं बनाया")
