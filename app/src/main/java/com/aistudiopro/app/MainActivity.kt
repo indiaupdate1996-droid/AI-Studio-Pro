@@ -3773,20 +3773,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             captionLayout.draw(canvas)
                             canvas.restore()
 
-                            canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
-                            val tickerWidth = tickerPaint.measureText(tickerText)
-                            val elapsedSeconds = frameIndex.toFloat() / fps
-                            val tickerX = width - ((elapsedSeconds * width * 0.22f) % (tickerWidth + width))
-                            canvas.save()
-                            canvas.clipRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat())
-                            canvas.drawText(tickerText, tickerX, height - tickerHeight * 0.28f, tickerPaint)
-                            canvas.drawText(
-                                tickerText,
-                                tickerX + tickerWidth + width * 0.35f,
-                                height - tickerHeight * 0.28f,
-                                tickerPaint
-                            )
-                            canvas.restore()
+                            val badgeW = (tickerPaint.measureText("BREAKING NEWS") + 36f).coerceAtLeast(180f)
+val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 20, 28) }
+val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textSize = tickerPaint.textSize
+    typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+}
+val scrollText = "  ${headline.trim().ifBlank { "India Update" }}  •  ${script.replace('\n', ' ').trim().take(160)}  •  "
+
+// 1) Poori bottom bar ka yellow background
+canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
+
+// 2) Scrolling line (sirf badgeW ke aage clip hogi, taaki red badge ke upar na aaye)
+val scrollAreaLeft = badgeW
+val scrollWidth = tickerPaint.measureText(scrollText)
+val elapsedSeconds = frameIndex.toFloat() / fps
+val scrollX = width - ((elapsedSeconds * width * 0.22f) % (scrollWidth + (width - scrollAreaLeft)))
+canvas.save()
+canvas.clipRect(scrollAreaLeft, tickerTop.toFloat(), width.toFloat(), height.toFloat())
+canvas.drawText(scrollText, scrollX, height - tickerHeight * 0.28f, tickerPaint)
+canvas.drawText(
+    scrollText,
+    scrollX + scrollWidth + width * 0.35f,
+    height - tickerHeight * 0.28f,
+    tickerPaint
+)
+canvas.restore()
+
+// 3) Fixed left red BREAKING NEWS badge (ruka hua)
+canvas.drawRect(0f, tickerTop.toFloat(), badgeW, height.toFloat(), badgePaint)
+canvas.drawText("BREAKING NEWS", 18f, height - tickerHeight * 0.28f, badgeTextPaint)
                         } finally {
                             inputSurface.unlockCanvasAndPost(canvas)
                         }
