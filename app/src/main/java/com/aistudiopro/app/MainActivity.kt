@@ -3605,6 +3605,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        fun decodeBitmapFromUri(uri: Uri): Bitmap? {
+            return try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > height * 2) sample *= 2
+                contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(
+                        it,
+                        null,
+                        BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         try {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             inputSurface = encoder.createInputSurface()
@@ -3613,11 +3631,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             val totalFrames = ((targetDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
             val plannedScenes = NewsScriptPlanner.createScenes(script)
-            val photoCount = newsPhotoUris.size.coerceAtLeast(1)
+            val photoCount = maxOf(newsPhotoUris.size, plannedScenes.size, 1)
             val tickerText = "  BREAKING NEWS  •  $headline  •  INDIA UPDATE  •  "
             val headlineText = headline.take(65)
 
-            // Scene-ratio timing: har photo ko uske mapped scene ke narration length ke ratio mein frames milenge
+            // Scene-ratio timing
             val sceneLengths = (0 until photoCount).map { idx ->
                 val scene = plannedScenes.getOrNull(
                     (idx * plannedScenes.size / photoCount).coerceIn(0, (plannedScenes.size - 1).coerceAtLeast(0))
@@ -3638,24 +3656,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             var frameIndex = 0
-            for ((photoPosition, photoUri) in newsPhotoUris.withIndex()) {
+            for (photoPosition in 0 until photoCount) {
                 val scene = plannedScenes.getOrNull(
                     (photoPosition * plannedScenes.size / photoCount).coerceIn(0, (plannedScenes.size - 1).coerceAtLeast(0))
                 )
                 val sceneCaption = scene?.narration?.replace(Regex("\\s+"), " ")?.trim()
                     ?: script.replace('\n', ' ').trim()
 
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                var sample = 1
-                while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > height * 2) sample *= 2
-                val bitmap = contentResolver.openInputStream(photoUri)?.use {
-                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) })
-                } ?: continue
+                val rawGalleryUri = newsPhotoUris.getOrNull(photoPosition)
+                val resolvedUri = getSceneImageUri(
+                    sceneIndex = photoPosition,
+                    sceneNarration = sceneCaption,
+                    headline = headline,
+                    width = width,
+                    height = height,
+                    galleryUri = rawGalleryUri,
+                    galleryMatchScore = if (rawGalleryUri != null) 2 else 0,
+                    minMatchScore = 2
+                )
+                var bitmap = decodeBitmapFromUri(resolvedUri)
+                if (bitmap == null) {
+                    val fallbackCard = createLocalNewsCardFile(photoPosition, sceneCaption, headline, width, height)
+                    bitmap = decodeBitmapFromUri(Uri.fromFile(fallbackCard)) ?: continue
+                }
 
                 val photoFrames = photoFrameCounts[photoPosition]
-                val captionBoxLeft = (width * 0.035f)
-                val captionBoxRight = (width * 0.965f)
+                val captionBoxLeft = width * 0.035f
+                val captionBoxRight = width * 0.965f
                 val captionInnerWidth = (captionBoxRight - captionBoxLeft - pad * 1.2f).toInt()
                 val captionLayout = buildStaticLayout(sceneCaption, captionInnerWidth)
                 val captionBoxHeight = (pad * 1.6f + captionLayout.height).coerceAtLeast(110f)
@@ -3679,12 +3706,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val top = (height - drawH) / 2f
                             canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
 
-                            // Hamesha top-left logo
                             if (logoBitmap != null) {
                                 canvas.drawBitmap(logoBitmap, pad, pad, paint)
                             }
 
-                            // Headline: short mein upar, long mein neeche
                             val bottomHeadlineH = (height * 0.072f).toInt().coerceAtLeast(54)
                             val bottomHeadlineTop = tickerTop - bottomHeadlineH
                             if (!isLandscape) {
@@ -3713,7 +3738,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 )
                             }
 
-                            // Wrapped caption (StaticLayout)
                             val maxCaptionBottom = if (!isLandscape) {
                                 tickerTop - pad * 0.8f
                             } else {
@@ -3737,7 +3761,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             captionLayout.draw(canvas)
                             canvas.restore()
 
-                            // Bottom ticker
                             canvas.drawRect(0f, tickerTop.toFloat(), width.toFloat(), height.toFloat(), tickerBg)
                             val tickerWidth = tickerPaint.measureText(tickerText)
                             val elapsedSeconds = frameIndex.toFloat() / fps
@@ -3773,6 +3796,140 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             muxer?.release()
         }
+    }
+
+    private fun getSceneImageUri(
+        sceneIndex: Int,
+        sceneNarration: String,
+        headline: String,
+        width: Int,
+        height: Int,
+        galleryUri: Uri?,
+        galleryMatchScore: Int,
+        minMatchScore: Int = 2
+    ): Uri {
+        // Step 1: Gallery match
+        if (galleryUri != null && galleryMatchScore >= minMatchScore) {
+            return galleryUri
+        }
+
+        // Step 2: Free AI Image fallback (Pollinations)
+        val aiFile = tryGenerateFreeAiImage(
+            sceneIndex = sceneIndex,
+            sceneNarration = sceneNarration,
+            headline = headline,
+            width = width,
+            height = height
+        )
+        if (aiFile != null && aiFile.exists() && aiFile.length() > 5_000L) {
+            return Uri.fromFile(aiFile)
+        }
+
+        // Step 3: Guaranteed offline fallback — Local News Card Bitmap
+        val cardFile = createLocalNewsCardFile(
+            sceneIndex = sceneIndex,
+            sceneNarration = sceneNarration,
+            headline = headline,
+            width = width,
+            height = height
+        )
+        return Uri.fromFile(cardFile)
+    }
+
+    private fun tryGenerateFreeAiImage(
+        sceneIndex: Int,
+        sceneNarration: String,
+        headline: String,
+        width: Int,
+        height: Int
+    ): File? {
+        return try {
+            val rawPrompt = "$headline, ${sceneNarration.take(120)}, realistic Indian news photography, cinematic daylight, no text, no watermark"
+            val encodedPrompt = java.net.URLEncoder.encode(rawPrompt, "UTF-8")
+            val reqW = width.coerceIn(512, 1280)
+            val reqH = height.coerceIn(512, 1280)
+            val urlStr = "https://image.pollinations.ai/prompt/$encodedPrompt?width=$reqW&height=$reqH&nologo=true&seed=${sceneIndex + 101}"
+
+            val outFile = File(cacheDir, "ai_scene_${sceneIndex}.jpg")
+            val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 15_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            conn.inputStream.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            conn.disconnect()
+            if (outFile.length() > 5_000L) outFile else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun createLocalNewsCardFile(
+        sceneIndex: Int,
+        sceneNarration: String,
+        headline: String,
+        width: Int,
+        height: Int
+    ): File {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                Color.rgb(12, 24, 52),
+                Color.rgb(28, 12, 24),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+        val pad = (width * 0.08f).coerceAtLeast(36f)
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(200, 20, 20) }
+        val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (minOf(width, height) * 0.036f).coerceAtLeast(24f)
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+        }
+
+        val badgeRect = RectF(pad, height * 0.24f, pad + width * 0.38f, height * 0.24f + 64f)
+        canvas.drawRoundRect(badgeRect, 10f, 10f, badgePaint)
+        canvas.drawText("INDIA UPDATE • दृश्य ${sceneIndex + 1}", pad + 18f, badgeRect.bottom - 18f, badgeTextPaint)
+
+        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (minOf(width, height) * 0.052f).coerceAtLeast(32f)
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            setShadowLayer(4f, 2f, 2f, Color.BLACK)
+        }
+        val cardText = sceneNarration.ifBlank { headline }.take(180)
+        val maxTextW = (width - pad * 2).toInt().coerceAtLeast(200)
+        val layout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            android.text.StaticLayout.Builder.obtain(cardText, 0, cardText.length, textPaint, maxTextW)
+                .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(8f, 1.15f)
+                .setMaxLines(6)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            android.text.StaticLayout(cardText, textPaint, maxTextW, android.text.Layout.Alignment.ALIGN_NORMAL, 1.15f, 8f, false)
+        }
+
+        canvas.save()
+        canvas.translate(pad, height * 0.36f)
+        layout.draw(canvas)
+        canvas.restore()
+
+        val outFile = File(cacheDir, "news_card_${sceneIndex}.jpg")
+        outFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        bmp.recycle()
+        return outFile
     }
 
     private fun saveMp4ToDownloads(source: File, fileName: String): String {
