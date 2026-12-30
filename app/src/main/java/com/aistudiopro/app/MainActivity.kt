@@ -3358,35 +3358,45 @@ private fun finalizeNewsMp4WithAudio(
                 try {
                     val scenes = NewsScriptPlanner.createScenes(script).map { it.narration }
 val candidatesByScene: MutableMap<Int, List<Uri>> = mutableMapOf()
+val finalSceneUris: MutableList<Uri> = mutableListOf()
 
 scenes.forEachIndexed { idx, caption ->
     val existing = newsPhotoUris.getOrNull(idx)
-    val prompt = ScenePromptBuilder.buildBaseEnglishPrompt(
-    hindiCaption = caption,
-    headline = headline
-)
-    val generated = FreeAiImageClient.generateToCache(
+    val englishPrompt = ScenePromptBuilder.buildBaseEnglishPrompt(
+        hindiCaption = caption,
+        headline = headline
+    )
+    val aiUri = FreeAiImageClient.generateToCache(
         context = this@MainActivity,
         sceneIndex = idx,
-        prompt = prompt,
+        prompt = englishPrompt,
         width = width,
         height = height
     )
-    val list = buildList {
-        if (generated != null) add(generated)
-        if (existing != null) add(existing)
+    val chosenUri = aiUri ?: existing
+    if (chosenUri != null) {
+        finalSceneUris.add(chosenUri)
+        candidatesByScene[idx] = listOfNotNull(aiUri, existing).distinct()
+    } else {
+        candidatesByScene[idx] = emptyList()
     }
-    candidatesByScene[idx] = list
 }
 
-val plans = buildSceneMediaPlans(scenes, headline, candidatesByScene)
-                    
-val needsChoice = plans.firstOrNull { it.status != SceneMediaStatus.READY }
-if (needsChoice != null) {
-    runOnUiThread {
-        showSceneFallbackDialog(needsChoice, {}, {}, {})
-    }
-    return@Thread
+if (finalSceneUris.isNotEmpty()) {
+    newsPhotoUris.clear()
+    newsPhotoUris.addAll(finalSceneUris)
+}
+
+val plans = scenes.mapIndexed { idx, caption ->
+    val uri = candidatesByScene[idx]?.firstOrNull()
+    SceneMediaPlan(
+        sceneIndex = idx,
+        hindiCaption = caption,
+        englishPrompt = ScenePromptBuilder.buildBaseEnglishPrompt(caption, headline),
+        candidateUris = candidatesByScene[idx].orEmpty(),
+        selectedUri = uri,
+        status = SceneMediaStatus.READY
+    )
 }
                     synthesizeHindiNarration(script, narrationFile)
                     durationMs = getMediaDurationMs(narrationFile)
