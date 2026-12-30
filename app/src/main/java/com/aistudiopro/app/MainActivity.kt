@@ -2532,7 +2532,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             requestPermissions(missing.toTypedArray(), 49)
         }
     }
-
+private fun buildSceneMediaPlans(
+    scenes: List<String>,
+    headline: String,
+    candidatesByScene: Map<Int, List<Uri>>
+): List<SceneMediaPlan> {
+    val usedHashes = mutableSetOf<Long>()
+    return scenes.mapIndexed { index, caption ->
+        val candidates = candidatesByScene[index].orEmpty()
+        SceneMediaGuard.planSceneMedia(
+            context = this,
+            sceneIndex = index,
+            hindiCaption = caption,
+            headline = headline,
+            candidates = candidates,
+            usedHashes = usedHashes,
+            duplicateThreshold = 8
+        )
+    }
+}
     private fun registerNewImageWatcher() {
         if (observerRegistered) return
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
