@@ -2551,6 +2551,41 @@ private fun buildSceneMediaPlans(
         )
     }
 }
+private fun showSceneFallbackDialog(
+    plan: SceneMediaPlan,
+    onRetryAi: (SceneMediaPlan) -> Unit,
+    onPickGallery: (SceneMediaPlan) -> Unit,
+    onUseCleanCard: (SceneMediaPlan) -> Unit
+) {
+    val options = plan.fallbackOptions.toTypedArray()
+    android.app.AlertDialog.Builder(this)
+        .setTitle("दृश्य ${plan.sceneIndex + 1} के लिए विकल्प चुनें")
+        .setMessage(plan.rejectionReason ?: "संबंधित फ़ोटो नहीं मिली।")
+        .setItems(options) { _, which ->
+            when (which) {
+                0 -> onRetryAi(plan)
+                1 -> onPickGallery(plan)
+                2 -> onUseCleanCard(plan)
+            }
+        }
+        .setCancelable(false)
+        .show()
+}
+private fun finalizeNewsMp4WithAudio(
+    rawMp4: java.io.File,
+    voiceFile: java.io.File?,
+    bgMusicFile: java.io.File?,
+    finalMp4: java.io.File
+): java.io.File {
+    val ok = NewsAudioMuxer.muxVideoWithMixedAudio(
+        videoMp4 = rawMp4,
+        voiceFile = voiceFile,
+        bgMusicFile = bgMusicFile,
+        outputMp4 = finalMp4,
+        bgVolume = 0.15f
+    )
+    return if (ok && finalMp4.exists()) finalMp4 else rawMp4
+}
     private fun registerNewImageWatcher() {
         if (observerRegistered) return
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
