@@ -3361,11 +3361,10 @@ val candidatesByScene: MutableMap<Int, List<Uri>> = mutableMapOf()
 
 scenes.forEachIndexed { idx, caption ->
     val existing = newsPhotoUris.getOrNull(idx)
-    val prompt = ScenePromptBuilder.buildPrompt(
-        sceneIndex = idx,
-        hindiCaption = caption,
-        headline = headline
-    )
+    val prompt = ScenePromptBuilder.buildBaseEnglishPrompt(
+    hindiCaption = caption,
+    headline = headline
+)
     val generated = FreeAiImageClient.generateToCache(
         context = this@MainActivity,
         sceneIndex = idx,
