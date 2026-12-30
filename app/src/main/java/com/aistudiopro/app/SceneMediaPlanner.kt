@@ -473,3 +473,53 @@ object NewsAudioMuxer {
         }
     }
 }
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+object FreeAiImageClient {
+    fun generateToCache(
+        context: Context,
+        sceneIndex: Int,
+        prompt: String,
+        width: Int = 1280,
+        height: Int = 720
+    ): Uri? {
+        val encoded = URLEncoder.encode(prompt.trim(), "UTF-8")
+        val endpoints = listOf(
+            "https://image.pollinations.ai/prompt/$encoded?width=$width&height=$height&nologo=true",
+            "https://gen.pollinations.ai/image/$encoded?model=flux"
+        )
+
+        for (urlStr in endpoints) {
+            try {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12000
+                    readTimeout = 20000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "AI-Studio-Pro/1.0")
+                }
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    continue
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                val outFile = File(context.cacheDir, "scene_ai_${sceneIndex}_${System.currentTimeMillis()}.jpg")
+                outFile.writeBytes(bytes)
+                bmp.recycle()
+                if (outFile.length() > 1024) return Uri.fromFile(outFile)
+            } catch (_: Exception) {
+                // next fallback endpoint
+            }
+        }
+        return null
+    }
+}
