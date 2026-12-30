@@ -10,6 +10,9 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
@@ -474,14 +477,6 @@ object NewsAudioMuxer {
     }
 }
 
-import android.content.Context
-import android.graphics.BitmapFactory
-import android.net.Uri
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-
 object FreeAiImageClient {
     fun generateToCache(
         context: Context,
@@ -512,9 +507,12 @@ object FreeAiImageClient {
                 conn.disconnect()
 
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                val isValid = bmp.width > 0 && bmp.height > 0
+                bmp.recycle()
+                if (!isValid) continue
+
                 val outFile = File(context.cacheDir, "scene_ai_${sceneIndex}_${System.currentTimeMillis()}.jpg")
                 outFile.writeBytes(bytes)
-                bmp.recycle()
                 if (outFile.length() > 1024) return Uri.fromFile(outFile)
             } catch (_: Exception) {
                 // next fallback endpoint
