@@ -3356,12 +3356,26 @@ private fun finalizeNewsMp4WithAudio(
                     .coerceAtLeast(1000L)
 
                 try {
+                    val scenes = NewsScriptPlanner.createScenes(script).map { it.narration }
+val candidatesByScene: Map<Int, List<Uri>> = scenes.indices.associateWith { idx ->
+    listOfNotNull(newsPhotoUris.getOrNull(idx))
+}
+val plans = buildSceneMediaPlans(scenes, headline, candidatesByScene)
+val needsChoice = plans.firstOrNull { it.status != SceneMediaStatus.READY }
+if (needsChoice != null) {
+    runOnUiThread {
+        showSceneFallbackDialog(needsChoice, {}, {}, {})
+    }
+    return@Thread
+}
                     synthesizeHindiNarration(script, narrationFile)
                     durationMs = getMediaDurationMs(narrationFile)
                     renderSilentMp4(outputFile, width, height, script, headline, durationMs)
-                    muxNarrationIntoVideo(outputFile, narrationFile, narratedOutput)
-                    audioAttached = true
-                    audioNote = "हिंदी voiceover फोन के उपलब्ध TTS इंजन से जोड़ा गया है।"
+                    val mixedOk = finalizeNewsMp4WithAudio(outputFile, narrationFile, null, narratedOutput).exists()
+if (mixedOk) {
+    audioAttached = true
+    audioNote = "Hindi voiceover aur audio mix poora hua."
+}
                 } catch (_: Exception) {
                     if (!outputFile.exists() || outputFile.length() == 0L) {
                         renderSilentMp4(outputFile, width, height, script, headline, durationMs)
