@@ -3357,10 +3357,31 @@ private fun finalizeNewsMp4WithAudio(
 
                 try {
                     val scenes = NewsScriptPlanner.createScenes(script).map { it.narration }
-val candidatesByScene: Map<Int, List<Uri>> = scenes.indices.associateWith { idx ->
-    listOfNotNull(newsPhotoUris.getOrNull(idx))
+val candidatesByScene: MutableMap<Int, List<Uri>> = mutableMapOf()
+
+scenes.forEachIndexed { idx, caption ->
+    val existing = newsPhotoUris.getOrNull(idx)
+    val prompt = ScenePromptBuilder.buildPrompt(
+        sceneIndex = idx,
+        hindiCaption = caption,
+        headline = headline
+    )
+    val generated = FreeAiImageClient.generateToCache(
+        context = this@MainActivity,
+        sceneIndex = idx,
+        prompt = prompt,
+        width = width,
+        height = height
+    )
+    val list = buildList {
+        if (generated != null) add(generated)
+        if (existing != null) add(existing)
+    }
+    candidatesByScene[idx] = list
 }
+
 val plans = buildSceneMediaPlans(scenes, headline, candidatesByScene)
+                    
 val needsChoice = plans.firstOrNull { it.status != SceneMediaStatus.READY }
 if (needsChoice != null) {
     runOnUiThread {
