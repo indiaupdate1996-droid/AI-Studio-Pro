@@ -2502,9 +2502,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         button("MP4 न्यूज़ वीडियो बनाएँ") {
             newsHeadline = headlineInput.text.toString().trim().ifEmpty { "India Update" }
             val script = scriptInput.text.toString().trim()
-            if (newsPhotoUris.isEmpty()) {
-                toast("पहले कम से कम एक फोटो चुनें")
-            } else if (script.isEmpty()) {
+            if (script.isEmpty()) {
                 toast("पहले न्यूज़ स्क्रिप्ट लिखें या पेस्ट करें")
             } else {
                 renderNewsMp4(script, newsHeadline)
